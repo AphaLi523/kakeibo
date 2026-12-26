@@ -100,7 +100,7 @@ const SEC = /楽天証券|ラクテンシ[ヨョ]ウケン/;
 const isTsumitate = (t) => t.kind === 'out' && t.src === 'card' && t.amount > 0 && SEC.test(String(t.merchant).normalize('NFKC'));
 
 const blank = () => ({
-  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [],
+  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [], funds: [], priceAt: 0,
   settings: { foodBudget: 40000, includeEatingOut: true }, categories: [...C.CATEGORIES],
   accounts: ACCOUNTS.map(([id, name, type]) => ({ id, name, type, an_amount: null, an_date: null, an_id: null })),
 });
@@ -115,6 +115,7 @@ class Ledger {
       data.accounts.splice(i < 0 ? data.accounts.length : i, 0, { id: 'rakutensec', name: data.accounts.some((a) => a.name === '楽天証券') ? '楽天証券(CSV)' : '楽天証券', type: 'invest', an_amount: null, an_date: null, an_id: null });
     }
     for (const t of data.tx) if (!t.fixed && isTsumitate(t)) Object.assign(t, { kind: 'move', dst: 'rakutensec', category: '' }); // 前に支出で入った分も直す(手で直した記録はそのまま)
+    data.funds ??= []; data.priceAt ??= 0;
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
   }
   dump() { return structuredClone({ ...this.d, seen: [...this.seen], mails: [...this.mails] }); }
@@ -169,6 +170,7 @@ class Ledger {
     if (!cur) accs.push(a);
     const v = balance === null ? null : ty === 'card' ? -balance : balance;
     if (ty === 'invest') a.gain = v === null ? null : gain;
+    if (a.id === 'rakutensec') for (const f of this.d.funds) f.base = f.nav || f.base; // 入れた残高は、今の値段での残高
     if (v === null) Object.assign(a, { an_amount: null, an_date: null, an_id: null });
     else if (ty === 'invest' || v !== this.balance(a, ymd(now))) Object.assign(a, { an_amount: v, an_date: ymd(now), an_id: this.d.nextTx - 1 });
   }
@@ -181,7 +183,42 @@ class Ledger {
   balance(a, today) {
     if (a.an_amount === null) return null;
     const after = this.d.tx.filter((t) => t.date <= today && (t.date > a.an_date || (t.date === a.an_date && t.id > a.an_id)));
-    return a.an_amount + total(after.filter((t) => t.dst === a.id && t.kind !== 'out')) - total(after.filter((t) => t.src === a.id && t.kind !== 'in'));
+    return a.an_amount + (a.id === 'rakutensec' ? this.fundMove() : 0) + total(after.filter((t) => t.dst === a.id && t.kind !== 'out')) - total(after.filter((t) => t.src === a.id && t.kind !== 'in'));
+  }
+
+  // ---- 投信 ----
+  // funds: { id, code, name, units(口数), base(残高を入れたときの値段), nav(今の値段), date(その日付) }。値段は1万口あたり
+  // 残高を入れてから値段が動いた分。残高とプラスマイナスの両方に足す
+  fundMove() { return Math.round(this.d.funds.reduce((s, f) => s + (f.nav && f.base ? f.units * (f.nav - f.base) / 10000 : 0), 0)); }
+  // CSVのときは全部入れかえる(同じ投信が特定とNISAに分かれていたらまとめる)
+  setHoldings(list) {
+    const m = new Map();
+    for (const h of list) { const o = m.get(h.name); if (o) o.units += h.units; else m.set(h.name, { id: m.size + 1, code: '', name: text(h.name), units: h.units, base: h.nav, nav: null, date: null }); }
+    this.d.funds = [...m.values()]; this.d.priceAt = 0;
+  }
+  saveFund({ id, fund, units }) {
+    must(this.d.accounts.find((a) => a.id === 'rakutensec').an_amount !== null, '先にホームの「楽天証券」に、今の残高とプラスマイナスを入れてね');
+    must(Number.isSafeInteger(units) && units > 0 && units <= 1e11, '口数を1以上の整数で入れてね');
+    if (id) {
+      const f = this.d.funds.find((x) => x.id === id); must(f, 'その投信は見つからないよ');
+      if (f.nav && f.base) this.settle(f); // ここまでに動いた分は残高に入れておく
+      f.units = units; return;
+    }
+    must(fund?.code && fund.nav > 0, '投信を選んでね');
+    must(!this.d.funds.some((f) => f.code === fund.code), 'その投信はもう入ってるよ');
+    this.d.funds.push({ id: Math.max(0, ...this.d.funds.map((f) => f.id)) + 1, code: fund.code, name: text(fund.name), units, base: fund.nav, nav: fund.nav, date: fund.date });
+  }
+  deleteFund({ id }) { const f = this.d.funds.find((x) => x.id === id); must(f, 'その投信は見つからないよ'); this.settle(f); this.d.funds = this.d.funds.filter((x) => x !== f); }
+  settle(f) {
+    const a = this.d.accounts.find((x) => x.id === 'rakutensec'), before = this.fundMove(); if (f.nav) f.base = f.nav;
+    const d = before - this.fundMove(); if (a.an_amount !== null) a.an_amount += d; if (a.gain != null) a.gain += d;
+  }
+  setPrices(list, find, at = Date.now()) {
+    for (const f of this.d.funds) {
+      const p = f.code ? list.find((x) => x.code === f.code) : find(f.name, list, f.base);
+      if (p && (!f.date || p.date >= f.date)) Object.assign(f, { code: p.code, nav: p.nav, date: p.date });
+    }
+    this.d.priceAt = at;
   }
 
   // ---- 記録を入れる・まとめる ----
@@ -218,7 +255,7 @@ class Ledger {
       src: t.src || r.src, dst: t.dst || r.dst, memo: t.memo || r.memo, ev: t.ev | ev });
   }
   // 1ファイル(1通)をまとめて入れる。途中で失敗したら全部なかったことにする。
-  importRecords({ kind, records, balance }) {
+  importRecords({ kind, records, balance, holdings }) {
     return this.transaction(() => {
       const count = new Map(), out = { added: 0, merged: 0, skipped: 0 }, accs = this.d.accounts;
       for (const raw of records) {
@@ -236,7 +273,7 @@ class Ledger {
       }
       if (balance) {
         const a = accs.find((x) => x.id === balance.account);
-        if (a && (a.an_date === null || balance.date >= a.an_date)) Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER, ...('gain' in balance && { gain: balance.gain }) });
+        if (a && (a.an_date === null || balance.date >= a.an_date)) { if (holdings) this.setHoldings(holdings); Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER, ...('gain' in balance && { gain: balance.gain }) }); }
         else out.stale = true; // もっと新しい残高が入っている
       }
       return out;
@@ -348,7 +385,7 @@ class Ledger {
     const daysLeft = current ? new Date(y, m, 0).getDate() - now.getDate() + 1 : 0;
     const back = (i) => ymd(new Date(y, m - 1 - i, 1)).slice(0, 7);
     const out = sum('out', month), income = sum('in', month);
-    const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: a.gain ?? null, balance: this.balance(a, today), builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
+    const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: a.gain == null ? null : a.gain + (a.id === 'rakutensec' ? this.fundMove() : 0), balance: this.balance(a, today), builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
     const known = accounts.filter((a) => a.balance !== null);
     return {
       month, today, settings: s, categories: this.categories(), locked: C.LOCKED, income: C.INCOME,
@@ -358,6 +395,7 @@ class Ledger {
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
       months: [5, 4, 3, 2, 1, 0].map((i) => ({ month: back(i), total: sum('out', back(i)) })),
       accounts, assets: known.length ? known.reduce((a, x) => a + x.balance, 0) : null,
+      funds: this.d.funds.map((f) => ({ id: f.id, name: f.name, units: f.units, nav: f.nav, date: f.date, value: f.nav ? Math.round(f.units * f.nav / 10000) : null })), fundDate: this.d.funds.reduce((m, f) => (f.date && f.date > m ? f.date : m), ''),
       recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
       same: this.sorted().map((t) => this.view(t)).filter((t) => t.maybeSame),
     };
@@ -431,7 +469,7 @@ function readCsv(buf, name = '', now = new Date()) {
     const k = KINDS.find(([, need]) => need.every((n) => col(n) >= 0));
     if (!k) continue;
     const bad = (i) => { throw new FormatError(`${h + i + 2}行目の日付か金額が読めなかったよ`); };
-    return k[2](rows.slice(h + 1), col, bad, k[0], { above: rows.slice(0, h).map(clean), date: toDate(String(name).match(/_(\d{8})(?=[_.])/)?.[1]) || ymd(now) });
+    return k[2](rows.slice(h + 1), col, bad, k[0], { above: Object.assign(rows.slice(0, h).map(clean), { head }), date: toDate(String(name).match(/_(\d{8})(?=[_.])/)?.[1]) || ymd(now) });
   }
   if (rows.slice(0, 30).some((r) => clean(r).some((x) => x.startsWith('時価評価額')))) throw new FormatError('楽天証券は、「保有商品一覧」の「すべて」で保存したCSVを入れてね');
   throw new FormatError('知らない形のCSVだよ(楽天カード、PayPay、楽天銀行、ゆうちょ銀行、楽天証券のCSVを入れてね)');
@@ -501,10 +539,12 @@ function readBank(body, col, bad, bank) {
   return { kind: 'bank', records, balance };
 }
 
-// 楽天証券の保有商品一覧(すべて)。使うのは評価額とプラスマイナスの合計だけで、銘柄や株数は捨てる
+// 楽天証券の保有商品一覧(すべて)。使うのは評価額とプラスマイナスの合計と、投信の名前・口数・値段だけ。株の銘柄や株数は捨てる
 function readInvest(body, col, bad, _, { above, date }) {
   const num = (s) => { const t = String(s ?? '').normalize('NFKC').replace(/[,\s円¥+]/g, '').replace(/^[△▲−]/, '-'); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
   const [k, v, g] = [col('種別'), col('時価評価額[円]'), col('評価損益[円]')];
+  const [n, u, p] = [col('銘柄'), col('保有数量'), col('現在値')], holdings = [];
+  const nameAt = body.length ? [n, n + 1].find((i) => above.head[i] === '銘柄' || above.head[i] === '銘柄名') ?? n : n; // 「銘柄コード」の列とまちがえない
   let value = 0, gain = 0, items = 0, noGain = 0, cash = null;
   for (const [i, r] of body.entries()) {
     if (/^■/.test(r[0].trim()) || r.length <= Math.max(v, g)) break; // 表の終わり(このあとは為替など)
@@ -512,12 +552,14 @@ function readInvest(body, col, bad, _, { above, date }) {
     const a = num(r[v]), b = num(r[g]);
     if (a === null) bad(i);
     value += a; items++; if (b === null) noGain++; else gain += b;
+    const units = num(r[u]), nav = num(r[p]);
+    if (r[k].includes('投資信託') && units > 0 && Number.isInteger(units) && nav > 0 && Math.abs(units * nav / 10000 - a) <= Math.max(2, a * 0.01)) holdings.push({ name: cleanName(r[nameAt]), units, nav }); // 口数×値段が評価額と合うものだけ
   }
   if (!items) throw new FormatError('楽天証券のCSVに、持っている商品が見つからなかったよ');
   // 上の合計の表に預り金があれば足す
   const c = above.map((r) => r.findIndex((x) => x.startsWith('時価評価額'))).find((x) => x >= 0);
   if (c !== undefined) for (const r of above) if (/^(外貨)?預り金/.test(r[0])) { const n = num(r[c]); if (n !== null) cash = (cash ?? 0) + n; }
-  return { kind: 'invest', records: [], balance: { account: 'rakutensec', date, amount: Math.round(value + (cash ?? 0)), gain: noGain ? null : Math.round(gain) }, cash: cash !== null, noGain };
+  return { kind: 'invest', records: [], balance: { account: 'rakutensec', date, amount: Math.round(value + (cash ?? 0)), gain: noGain ? null : Math.round(gain) }, cash: cash !== null, noGain, holdings };
 }
 
 // 前の「わたしの家計簿」から書き出した表
@@ -786,6 +828,38 @@ function readReturn(hash, state) { // もどってきたときの #access_token=
 }
 module.exports = { gmailBox, collect, apply, loginUrl, readReturn, LoginError };
 };
+M['prices'] = (module) => {
+// 投信の値段(基準価額)。三菱UFJアセットマネジメントが公式に出している「投信情報API」を、開いた時に直接読む。
+// どの投信を持っているかが相手にわからないように、いつも全部の投信をまとめて取り、選ぶのはこの端末の中でする。
+const { validDate } = require('./ledger');
+const URL_ = 'https://developer.am.mufg.jp/fund_information_all_latest/';
+
+const plain = (s) => String(s ?? '').normalize('NFKC').trim();
+const key = (s) => plain(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+async function fetchFunds(fetch_ = fetch) {
+  let j;
+  try {
+    const r = await fetch_(URL_, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error(String(r.status));
+    j = await r.json();
+  } catch { throw new Error('投信の値段を取れなかったよ'); }
+  const list = (Array.isArray(j?.datasets) ? j.datasets : []).map((x) => ({
+    code: String(x.association_fund_cd || ''), name: plain(x.fund_name).slice(0, 100), nav: x.nav, date: String(x.base_date || '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'),
+  })).filter((x) => /^[0-9A-Z]{8}$/.test(x.code) && x.name && Number.isFinite(x.nav) && x.nav > 0 && x.nav < 1e8 && validDate(x.date) && !/上場投信|ETF/.test(x.name)); // ETFは値段の数え方がちがう
+  if (!list.length) throw new Error('投信の値段の形が変わったみたい');
+  return list;
+}
+
+// CSVの名前から同じ投信を探す。名前のうしろに愛称がつくことがあるので、いちばん長く合うものを選ぶ
+function find(name, list, base) {
+  const n = key(name), near = (x) => !base || Math.abs(x.nav / base - 1) < 0.3; // 値段がかけ離れていたら別の投信
+  const exact = list.find((x) => key(x.name) === n);
+  const hit = exact || list.filter((x) => key(x.name).length >= 8 && n.startsWith(key(x.name))).sort((a, b) => key(b.name).length - key(a.name).length)[0];
+  return hit && near(hit) ? hit : null;
+}
+module.exports = { fetchFunds, find };
+};
 M['main'] = (module) => {
 // 画面(ui.js)と家計簿の本体をつなぐ。サーバーは使わず、全部この端末の中で動く。
 const { Ledger, InputError, ymd } = require('./ledger');
@@ -793,6 +867,7 @@ const { readCsv, FormatError } = require('./importers');
 const { Vault, VaultError, idbStore } = require('./vault');
 const mail = require('./mail');
 const samples = require('./samples');
+const prices = require('./prices');
 
 const CLIENT_ID = window.KAKEIBO_CLIENT_ID || '';
 const practice = !CLIENT_ID; // Gmailの番号が入るまでは練習モード
@@ -828,17 +903,31 @@ async function doSync() {
   }
 }
 
+// 投信の値段。全部の投信の一覧は1つの画面で1回だけ取り、3時間たったら取り直す
+let funds = null;
+async function fundList() {
+  if (!funds || Date.now() - funds.at > 3 * 3600000) funds = { at: Date.now(), list: await prices.fetchFunds() };
+  return funds.list;
+}
+async function updatePrices() {
+  const d = ledger?.d; if (!d?.funds.length || Date.now() - d.priceAt < 3 * 3600000) return;
+  try { const list = await fundList(); await change(() => ledger.setPrices(list, prices.find)); } catch (e) { if (log[0]?.text !== e.message) say(false, e.message); }
+}
+
 const L = (name) => (b) => change(() => ledger[name](b));
 const actions = {
   '/api/add': L('addManual'), '/api/update': L('update'), '/api/category': L('setCategory'), '/api/delete': L('remove'), '/api/same': L('resolveSame'),
   '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
   '/api/account/save': L('saveAccount'), '/api/account/delete': L('deleteAccount'), '/api/rec/save': L('saveRec'), '/api/rec/delete': L('deleteRec'),
+  '/api/fund/delete': L('deleteFund'), '/api/prices': updatePrices, '/api/funds': async () => ({ list: await fundList() }),
+  '/api/fund/save': async ({ id, code, units }) => { const fund = id ? null : (await fundList()).find((x) => x.code === code); await change(() => ledger.saveFund({ id, fund, units })); },
   '/api/upload': async ({ name, bytes }) => {
     if (bytes.length > 10 * 1024 * 1024) throw new InputError('ファイルが大きすぎるよ');
     try {
       const got = readCsv(Buffer.from(bytes), name), r = await change(() => ledger.importRecords(got));
       const message = got.kind === 'invest' ? r.stale ? '楽天証券: もっと新しい残高が入ってるから、変えなかったよ'
         : `楽天証券: ${got.balance.date.replaceAll('-', '/')}の残高にしたよ${got.cash ? '(預り金も入ってる)' : '(預り金は入ってない)'}${got.noGain ? `。プラスマイナスが読めない商品が${got.noGain}件あって、合計は出してないよ` : ''}` : `${name}: 新しく${r.added}件、まとめた${r.merged}件、もう入ってた${r.skipped}件`;
+      if (got.kind === 'invest' && !r.stale) await updatePrices();
       say(true, message); return { message };
     } catch (e) { if (e instanceof FormatError) say(false, `${name}: ${e.message}`); throw e; }
   },
@@ -853,7 +942,7 @@ const actions = {
   '/api/reset': async () => { if (!practice) throw new InputError('練習モードだけで使えるよ'); fake = []; log = []; await change(() => ledger.load(new Ledger().dump())); },
   '/api/sync': sync,
 };
-const nice = (e) => (e instanceof InputError || e instanceof FormatError || e instanceof VaultError ? e : (console.error(e), new Error('うまくいかなかったよ')));
+const nice = (e) => (e instanceof InputError || e instanceof FormatError || e instanceof VaultError ? e : (console.error(e), new Error(e?.message?.startsWith('投信の値段') ? `${e.message}。ネットにつないで、もう一回ためしてね` : 'うまくいかなかったよ')));
 
 window.kakeibo = {
   practice,
@@ -972,7 +1061,7 @@ function draw() {
   bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => { $('q').value = ''; go('list', n); });
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total })));
   $('accs').replaceChildren(D.assets === null ? none('口座を押して今の残高を入れると、そのあとの入出金を足し引きして出すよ。') : line('合計', D.accounts.some((a) => a.type === 'invest' && a.balance !== null) ? '証券も入ってるよ' : '', yen(D.assets), null, 'sum'),
-    ...D.accounts.map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${md(a.date)}の数字` : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))));
+    ...D.accounts.map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))));
 
   keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.filter((a) => a.type !== 'invest').map((a) => [a.id, a.name])]));
   keep($('fc'), options([['', 'すべて'], ...D.categories.map((c) => [c, c]), ['@in', '収入'], ['@move', '振替']]));
@@ -983,6 +1072,7 @@ function draw() {
 
   if (!$('settings').contains(document.activeElement)) { $('budget').value = st.foodBudget.toLocaleString('ja-JP'); $('eatOut').checked = st.includeEatingOut; }
   $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${r.category}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('まだないよ。')]));
+  $('funds').replaceChildren(...(D.funds.length ? D.funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
   $('catset').replaceChildren(...D.categories.map((c) => (D.locked.includes(c) ? el('button', { textContent: c, disabled: true, title: '計算で使うから変えられないよ' }) : el('button', { textContent: c, onclick: () => catForm(c) }))));
   $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${r.category}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
@@ -1048,6 +1138,18 @@ function accForm(a) {
   () => ['/api/account/save', { id: a?.id, name: name.value, type: type.value, balance: bal.value.trim() ? toInt(bal.value) : null, gain: gainBox.hidden || !gain.value.trim() ? null : toInt(gain.value) * Number(sign.value) || 0 }],
   a && !a.builtin && { ask: `${a.name}を消す？記録は残るよ。`, path: '/api/account/delete', data: { id: a.id } });
 }
+async function fundForm(f) {
+  $('error').hidden = true;
+  let list = [];
+  if (!f) { $('addFund').disabled = true; try { ({ list } = await api('/api/funds', {})); } catch (e) { fail(e); return; } finally { $('addFund').disabled = false; } }
+  const units = amountInput(f?.units), q = input('', { placeholder: 'オールカントリー', type: 'search' }), sel = el('select');
+  const flat = (s) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const show = () => { const hit = list.filter((x) => flat(x.name).includes(flat(q.value))); sel.replaceChildren(...options([['', hit.length ? `選んでね(${hit.length}本)` : '見つからないよ'], ...hit.map((x) => [x.code, x.name])], hit.length === 1 ? hit[0].code : '')); };
+  q.oninput = show; show();
+  openForm(f ? f.name : '投信を追加', [...(f ? [] : [field('名前で探す', q), field('投信', sel)]), field('持ってる口数', units), none('口数は楽天証券の「保有商品」で見られるよ。買い足したら、ここの口数と、ホームの楽天証券の残高を直してね。')],
+    () => ['/api/fund/save', { id: f?.id, code: sel.value, units: num(units) }],
+    f && { ask: `${f.name}を消す？値段を自動で取らなくなるよ。残高はそのまま残るよ。`, path: '/api/fund/delete', data: { id: f.id } });
+}
 function recForm(r) {
   const name = input(r?.name, { placeholder: '家賃' }), amount = amountInput(r?.amount), cat = el('select', {}, ...options(D.categories.map((c) => [c, c]), r?.category || '家賃・住居')), src = el('select', {}, ...accOpts(r?.src));
   const day = el('select', {}, ...options(Array.from({ length: 31 }, (_, i) => [String(i + 1), `${i + 1}日`]), String(r?.day || 27))), start = el('select', {}, ...options([['0', '今月から'], ['1', '来月から']]));
@@ -1078,7 +1180,7 @@ $('settings').onsubmit = async (e) => {
 const move = (n) => { const [y, m] = month.split('-').map(Number), d = new Date(y, m - 1 + n, 1); month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; load(true); };
 $('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
 let timer; $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 200); }; $('fc').onchange = () => load(true);
-$('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('addRec').onclick = () => recForm(); $('addCat').onclick = () => catForm();
+$('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('addFund').onclick = () => fundForm(); $('addRec').onclick = () => recForm(); $('addCat').onclick = () => catForm();
 $('pick').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const f = $('file').files[0]; $('file').value = ''; if (!f) return;
@@ -1091,6 +1193,7 @@ $('reset').onclick = () => confirm('練習データを全部消して、最初�
 // ---- メール ----
 async function sync() {
   if (!K.isOpen()) return;
+  K.api('/api/prices', {}).then(() => load()).catch(console.error); // 投信の値段(メールを待たせない)
   $('syncNow').disabled = true; $('mailText').textContent = 'メールを確認中…';
   try { await K.api('/api/sync', {}); } catch (e) { fail(e); }
   $('syncNow').disabled = false; await load();

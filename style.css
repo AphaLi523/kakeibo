@@ -25,3 +25,5 @@ dialog{color:var(--ink);background:var(--bg);border:1px solid var(--line);border
 .mail{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--sub);font-size:14px}.mail button{white-space:nowrap}.mail .pri{color:var(--btnt)}
 header{padding-top:max(12px,env(safe-area-inset-top))}
 .gain{display:grid;grid-template-columns:auto 1fr;gap:8px}.gain[hidden]{display:none}
+.line>span{min-width:0;overflow-wrap:anywhere}
+.line>b{flex:none}
