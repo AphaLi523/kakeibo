@@ -29,6 +29,9 @@ const INCOME = ['給与・報酬', 'ポイント', 'その他の収入'];
 function norm(s) {
   return String(s ?? '').normalize('NFKC').toLowerCase().replace(/[‐‑–—−]/g, '-').replace(/\s+/g, '');
 }
+// カードの明細は半角カナで、「ー」が「-」、小さい「ッ」が「ツ」になる。くらべるときだけ、そろえる
+const SMALL = { ァ: 'ア', ィ: 'イ', ゥ: 'ウ', ェ: 'エ', ォ: 'オ', ッ: 'ツ', ャ: 'ヤ', ュ: 'ユ', ョ: 'ヨ', ヮ: 'ワ' };
+const fold = (s) => norm(s).replace(/ー/g, '-').replace(/[ァィゥェォッャュョヮ]/g, (c) => SMALL[c]);
 // 「ローソン 渋谷店」「ローソン 新宿店」を同じ店とみなすためのキー
 function shopKey(name) {
   const n = String(name ?? '').normalize('NFKC').trim();
@@ -37,7 +40,7 @@ function shopKey(name) {
 }
 // 上から順に調べて、最初に当たったもの
 const WORDS = [
-  ['日用品', 'スギ薬局 コスモス薬品 ウエルシア'], ['交通費', 'モバイルsuica'], ['外食', 'ガスト'],
+  ['日用品', 'スギ薬局 コスモス薬品 ウエルシア'], ['交通費', 'モバイルsuica'], ['外食', 'ガスト タンタンメン 担々麺'], ['趣味・娯楽', 'ローソンエンタ'],
   ['家賃・住居', '家賃 賃料 管理費 不動産 レオパレス 大東建託 ur賃貸'],
   ['水道・光熱費', '電力 電気 ガス 水道 でんき エネルギー'],
   ['通信費', 'ドコモ docomo ソフトバンク softbank ワイモバイル 楽天モバイル povo uqモバイル ahamo linemo au料金 nuro 携帯'],
@@ -51,24 +54,25 @@ const WORDS = [
   ['日用品', 'マツモトキヨシ マツキヨ ツルハ サンドラッグ ココカラファイン クリエイト ドラッグ ダイソー daiso セリア キャンドゥ ニトリ カインズ コーナン ホームセンター ロフト ハンズ ドンキ ドン・キホーテ クリーニング'],
   ['食費', 'セブン-イレブン セブンイレブン ファミリーマート ファミマ ローソン ミニストップ デイリーヤマザキ ニューデイズ newdays イオン マックスバリュ まいばすけっと 西友 seiyu ライフ 業務スーパー オーケー サミット マルエツ イトーヨーカドー 東急ストア ヤオコー ベルク ロピア オオゼキ スーパー 成城石井 カルディ コープ 生協 ベーカリー パン屋 青果 精肉 鮮魚 コストコ'],
 ].map(([c, s]) => [c, s.split(' ').map((w) => {
-  const n = norm(w);
+  const n = fold(w);
   const short = /^[a-z]{1,3}$/.test(n) && new RegExp(`(^|[^a-z])${n}([^a-z]|$)`); // 短い英字は単語としてだけ当てる
   return short ? (t) => short.test(t) : (t) => t.includes(n);
 })]);
 
 function classify(name, rules) {
-  const n = norm(name), k = shopKey(name);
+  const n = fold(name), k = fold(shopKey(name));
   if (!n) return '未分類';
   let best = null;
   for (const r of rules) {
-    if (r.merchant === k) return r.category;
-    if (r.merchant.length >= 3 && n.startsWith(r.merchant) && (!best || r.merchant.length > best.merchant.length)) best = r;
+    const m = fold(r.merchant);
+    if (m === k) return r.category;
+    if (m.length >= 3 && n.startsWith(m) && (!best || r.merchant.length > best.merchant.length)) best = r;
   }
   if (best) return best.category;
   for (const [c, tests] of WORDS) if (tests.some((t) => t(n))) return c;
   return '未分類';
 }
-module.exports = { CATEGORIES, LOCKED, INCOME, norm, shopKey, classify };
+module.exports = { CATEGORIES, LOCKED, INCOME, norm, fold, shopKey, classify };
 };
 M['ledger'] = (module) => {
 // 家計簿の本体(スマホ版)。データは普通のオブジェクトで持ち、保存するときは vault.js がまるごと暗号化する。
@@ -102,7 +106,7 @@ const isTsumitate = (t) => t.kind === 'out' && t.src === 'card' && SEC.test(Stri
 // キャンセル・返金は、金額がマイナスの支出(積立ならマイナスの振替)として入れる。cancels=元の買い物の番号
 const CANCEL = /キャンセル|キヤンセル|取り?消し?|返品|返金|ヘンキン/;
 const isRefund = (t) => t.amount < 0 && t.kind !== 'in';
-const bare = (s) => C.norm(s).replace(/^(paypay|ペイペイ)[*\-\/ ]*/, '').replace(/[(\[【]?(キャンセル|キヤンセル|取り?消し?|返品|返金|ヘンキン)(分|処理)?[)\]】]?/g, '');
+const bare = (s) => C.fold(s).replace(/^(paypay|ペイペイ)[*\-\/ ]*/, '').replace(/[(\[【]?(キヤンセル|取り?消し?|返品|返金|ヘンキン)(分|処理)?[)\]】]?/g, '');
 
 // カード積立: 明細に出るのは13〜16日(カードの確認をした日)で、買うのは次の月の1日・8日・12日のどれか(積立を始めた時期で決まる)。休みなら次の営業日
 const isBuy = (t) => t.kind === 'move' && t.src === 'card' && t.dst === 'rakutensec';
@@ -520,9 +524,10 @@ function decode(buf) {
 }
 
 function parseCsv(text) {
-  const rows = []; let row = [], cell = '', quoted = false;
+  const rows = []; let row = [], cell = '', quoted = false, line = 1, start = 1; // line=ファイルの中の行(空の行も数える)
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
+    if (c === '\n' || (c === '\r' && text[i + 1] !== '\n')) line++;
     if (quoted) {
       if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
       else if (c === '"') quoted = false;
@@ -530,12 +535,12 @@ function parseCsv(text) {
     } else if (c === '"') quoted = true;
     else if (c === ',') { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(cell); cell = ''; if (row.some((x) => x.trim())) rows.push(row); row = [];
+      if (c === '\r' && text[i + 1] === '\n') { i++; line++; }
+      row.push(cell); cell = ''; if (row.some((x) => x.trim())) rows.push(Object.assign(row, { line: start })); row = []; start = line;
     } else cell += c;
   }
   if (quoted) throw new FormatError('CSVが途中で切れてるみたい');
-  row.push(cell); if (row.some((x) => x.trim())) rows.push(row);
+  row.push(cell); if (row.some((x) => x.trim())) rows.push(Object.assign(row, { line: start }));
   return rows;
 }
 
@@ -547,7 +552,7 @@ function toDate(s) {
 }
 
 function toYen(s) {
-  const t = String(s || '').normalize('NFKC').replace(/[,\s円¥\\+]/g, '').replace(/^[△▲−]/, '-');
+  const t = String(s || '').normalize('NFKC').replace(/[,\s円¥\\+]/g, '').replace(/^[△▲−]/, '-').replace(/\.0+$/, '');
   return /^-?\d+$/.test(t) ? Number(t) : null;
 }
 
@@ -576,8 +581,15 @@ function readCsv(buf, name = '', now = new Date()) {
     const col = (n) => head.findIndex((x) => x.startsWith(n));
     const k = KINDS.find(([, need]) => need.every((n) => col(n) >= 0));
     if (!k) continue;
-    const bad = (i) => { throw new FormatError(`${h + i + 2}行目の日付か金額が読めなかったよ`); };
-    return k[2](rows.slice(h + 1), col, bad, k[0], { above: Object.assign(rows.slice(0, h).map(clean), { head }), date: toDate(String(name).match(/_(\d{8})(?=[_.])/)?.[1]) || ymd(now) });
+    // 読めない行は飛ばして、あとで知らせる。中身を人に見せなくても形がわかるように、数字は9、文字は「字」にかえる
+    const skipped = [], shape = (s) => String(s ?? '').trim().slice(0, 20).replace(/\d/g, '9').replace(/\p{L}/gu, '字') || '空';
+    const bad = (i, cells) => {
+      if (!cells) throw new FormatError(`${rows[h + 1 + i].line}行目の日付か金額が読めなかったよ`);
+      skipped.push(`${rows[h + 1 + i].line}行目(${Object.entries(cells).map(([n, v]) => `${n}「${shape(v)}」`).join('、')})`);
+    };
+    const got = k[2](rows.slice(h + 1), col, bad, k[0], { above: Object.assign(rows.slice(0, h).map(clean), { head }), date: toDate(String(name).match(/_(\d{8})(?=[_.])/)?.[1]) || ymd(now) });
+    if (skipped.length && !got.records.length) throw new FormatError(`日付か金額が読めなかったよ: ${skipped[0]}`);
+    return { ...got, unread: skipped };
   }
   if (rows.slice(0, 30).some((r) => clean(r).some((x) => x.startsWith('時価評価額')))) throw new FormatError('楽天証券は、「保有商品一覧」の「すべて」で保存したCSVを入れてね');
   throw new FormatError('知らない形のCSVだよ(楽天カード、PayPay、楽天銀行、ゆうちょ銀行、楽天証券のCSVを入れてね)');
@@ -585,11 +597,14 @@ function readCsv(buf, name = '', now = new Date()) {
 
 function readCard(body, col, bad) {
   const [d, n, a] = [col('利用日'), col('利用店名'), col('利用金額')], records = [];
+  let back = false; // 「■ご利用キャンセルなど」の見出しより下は、プラスの金額でも返ってきた分
   body.forEach((r, i) => {
-    if (!String(r[d] || '').trim()) return; // 海外利用などの補足の行
+    const head = String(r[d] || '').normalize('NFKC').trim();
+    if (!head) return; // 海外利用などの補足の行
+    if (/^[■◆●【]/.test(head)) { back = CANCEL.test(head); return; }
     const rec = { date: toDate(r[d]), amount: toYen(r[a]), merchant: cleanName(r[n]), src: 'card' };
-    if (!rec.date || rec.amount === null) bad(i);
-    if (rec.amount > 0 && saysCancel(rec.merchant)) rec.amount = -rec.amount;
+    if (!rec.date || rec.amount === null) return bad(i, { 日付: r[d], 金額: r[a] });
+    if (rec.amount > 0 && (back || saysCancel(rec.merchant))) rec.amount = -rec.amount;
     if (rec.amount) records.push(rec);
   });
   return { kind: 'cardcsv', records };
@@ -601,7 +616,7 @@ function readPayPay(body, col, bad) {
   body.forEach((r, i) => {
     const what = String(r[c.what] || '').trim(), date = toDate(r[c.d]);
     const out = toYen(r[c.out]), inn = toYen(r[c.in]), yen = out || inn;
-    if (!date || (out === null && inn === null)) bad(i);
+    if (!date || (out === null && inn === null)) return bad(i, { 日付: r[c.d], 出金: r[c.out], 入金: r[c.in] });
     if (!yen || what.startsWith('ポイント')) return; // ポイントの獲得は数えない
     const how = String(r[c.how] || '').normalize('NFKC');
     const own = /PayPay\s*(カード|クレジット)/i.test(how) ? 'paypaycard' : /クレジット|VISA|Master|JCB|AMEX/i.test(how) ? 'card' : 'paypay';
@@ -627,7 +642,7 @@ function readBank(body, col, bad, bank) {
   body.forEach((r, i) => {
     if (!String(r[c.d] || '').trim()) return;
     const date = toDate(r[c.d]), v = yucho ? (toYen(r[c.in]) || 0) - (toYen(r[c.out]) || 0) : toYen(r[c.v]);
-    if (!date || v === null || (yucho && !v)) bad(i);
+    if (!date || v === null || (yucho && !v)) return bad(i, yucho ? { 日付: r[c.d], 受入: r[c.in], 払出: r[c.out] } : { 日付: r[c.d], 金額: r[c.v] });
     const left = c.b >= 0 ? toYen(r[c.b]) : null;
     if (left !== null) bals.push({ date, amount: left });
     if (!v) return;
@@ -1063,7 +1078,10 @@ const actions = {
       const message = got.kind === 'invest' ? r.stale ? '楽天証券: もっと新しい残高が入ってるから、変えなかったよ'
         : `楽天証券: ${got.balance.date.replaceAll('-', '/')}の残高にしたよ${got.cash ? '(預り金も入ってる)' : '(預り金は入ってない)'}${got.noGain ? `。プラスマイナスが読めない商品が${got.noGain}件あって、合計は出してないよ` : ''}` : `${name}: 新しく${r.added}件、まとめた${r.merged}件、もう入ってた${r.skipped}件`;
       if (got.kind === 'invest' && !r.stale) await updatePrices();
-      say(true, message); return { message };
+      say(true, message);
+      const miss = got.unread?.length ? `読めなくて入れてない行が${got.unread.length}つあるよ。${got.unread.slice(0, 5).join('、')}` : '';
+      if (miss) say(false, `${name}: ${miss}`);
+      return { message: miss ? `${message}。${miss}` : message };
     } catch (e) { if (e instanceof FormatError) say(false, `${name}: ${e.message}`); throw e; }
   },
   '/api/practice': async ({ kind }) => {
