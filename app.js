@@ -1397,18 +1397,30 @@ $('backup').onclick = async () => {
   const a = el('a', { href: URL.createObjectURL(file), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 };
 $('lock').onclick = async () => { if (confirm('鍵をかける？次に開くときは合言葉がいるよ。忘れてたら開けないよ。')) { await K.lock(); location.reload(); } };
+// 新しい版があれば切りかえる。true=切りかえて開き直すところ
+async function renew(ms) {
+  const sw = navigator.serviceWorker, reg = await sw?.getRegistration(); if (!reg || !sw.controller) return false; // はじめて開いたとき
+  const changed = new Promise((r) => { sw.addEventListener('controllerchange', () => r(true), { once: true }); }), wait = (t) => new Promise((r) => { setTimeout(() => r(false), t); });
+  try { if (await Promise.race([reg.update().then(() => true), wait(ms)]) !== true) return false; } catch { return false; } // 電波がないとき
+  return reg.installing || reg.waiting ? Promise.race([changed, wait(8000)]) : false;
+}
+const idle = () => !$('dlg').open && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
 let left = 0, day = new Date().toDateString();
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) { left = Date.now(); return; }
   if (!K.isOpen()) return;
   if (Date.now() - left > 50 * 60000) { location.reload(); return; } // Gmailの許可は1時間で切れるので、長くはなれたら開き直してつなぎ直す
+  if (Date.now() - left > 60000 && idle() && await renew(4000) && idle()) { location.reload(); return; }
   if (day !== new Date().toDateString()) { day = new Date().toDateString(); await K.due(); await load(true); }
   sync();
 });
 
 (async () => {
   document.querySelectorAll('.practice').forEach((e) => { e.hidden = !K.practice; });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+  if ('serviceWorker' in navigator) {
+    if (!location.hash && await renew(4000)) { location.reload(); return; } // Googleから戻ってきたところ(#つき)では、許可をなくさないように開き直さない
+    navigator.serviceWorker.register('sw.js').catch(console.error);
+  }
   // 2つの画面で同時に開くと、片方の記録が消えてしまうので1つだけにする
   if (navigator.locks) {
     const ok = await new Promise((r) => navigator.locks.request(`kakeibo-${K.practice}`, { ifAvailable: true }, (l) => { r(Boolean(l)); return l ? new Promise(() => {}) : null; }));
