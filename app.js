@@ -607,7 +607,8 @@ module.exports = { make };
 };
 M['vault'] = (module) => {
 // 家計簿のデータを、合言葉から作った鍵で暗号化してしまっておく(PBKDF2-SHA256 → AES-256-GCM)。
-// 合言葉と鍵はどこにも保存しない。忘れたら開けない。
+// 合言葉は保存しない。鍵は、取り出せない形(extractable: false)でこの端末のブラウザの中だけに置き、次からは合言葉なしで開く。
+// バックアップに鍵は入らないので、別の端末で戻すときや「鍵をかける」のあとは合言葉がいる。
 const ITER = 600000;
 const b64 = (u) => { let s = ''; for (const c of new Uint8Array(u)) s += String.fromCharCode(c); return btoa(s); };
 const un64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -624,23 +625,31 @@ async function derive(pass, salt, iter) {
 }
 
 class Vault {
-  constructor(store) { this.store = store; } // store: { get(), set(v), del() }
+  constructor(store) { this.store = store; } // store: { get(名前), set(値, 名前), del(名前) }。名前は box(暗号化したデータ)か key(鍵)
   async exists() { return Boolean(await this.store.get()); }
   async create(pass, data) {
     if ([...pass].length < 8) throw new VaultError('合言葉は8文字以上にしてね');
     if (await this.exists()) throw new VaultError('もう家計簿があるよ');
     this.salt = rand(16); this.iter = ITER; this.key = await derive(pass, this.salt, ITER);
-    await this.save(data);
+    await this.save(data); await this.remember();
   }
-  async open(pass, box) {
-    const key = await derive(pass, un64(box.salt), box.iter);
+  async remember() { try { await this.store.set({ key: this.key, salt: b64(this.salt) }, 'key'); } catch (e) { console.error(e); } } // 置けなくても、次に合言葉を聞くだけ
+  async forget() { await this.store.del('key'); }
+  // 前に合言葉で開いた端末なら、その鍵で開く。開けなければ null(合言葉を聞く)
+  async resume() {
+    const box = await this.store.get(), k = await this.store.get('key');
+    if (!box || !k?.key || k.salt !== box.salt) return null;
+    try { return await this.read(k.key, checkBox(box)); } catch (e) { if (e instanceof VaultError) return null; throw e; }
+  }
+  async open(pass, box) { return this.read(await derive(pass, un64(box.salt), box.iter), box); }
+  async read(key, box) {
     let raw;
     try { raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(box.iv) }, key, un64(box.data)); }
     catch { throw new VaultError('合言葉がちがうみたい'); }
     Object.assign(this, { key, salt: un64(box.salt), iter: box.iter });
     return JSON.parse(new TextDecoder().decode(raw));
   }
-  async unlock(pass) { return this.open(pass, checkBox(await this.store.get())); }
+  async unlock(pass) { const data = await this.open(pass, checkBox(await this.store.get())); await this.remember(); return data; }
   async save(data) {
     const iv = rand(12); // 保存のたびに新しくする
     const enc = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, new TextEncoder().encode(JSON.stringify(data)));
@@ -650,10 +659,10 @@ class Vault {
   async restore(text, pass) {
     let box; try { box = JSON.parse(text); } catch { throw new VaultError('家計簿のバックアップじゃないみたい'); }
     const data = await this.open(pass, checkBox(box)); // 開けると確かめてから入れかえる
-    await this.store.set(box);
+    await this.store.set(box); await this.remember();
     return data;
   }
-  async erase() { await this.store.del(); this.key = null; }
+  async erase() { await this.forget(); await this.store.del(); this.key = null; }
 }
 
 // ブラウザの中の保存場所
@@ -668,7 +677,7 @@ function idbStore(name) {
       t.onabort = t.onerror = () => { o.result.close(); ng(t.error); };
     };
   });
-  return { get: () => run('readonly', (s) => s.get('box')), set: (v) => run('readwrite', (s) => s.put(v, 'box')), del: () => run('readwrite', (s) => s.delete('box')) };
+  return { get: (k = 'box') => run('readonly', (s) => s.get(k)), set: (v, k = 'box') => run('readwrite', (s) => s.put(v, k)), del: (k = 'box') => run('readwrite', (s) => s.delete(k)) };
 }
 module.exports = { Vault, VaultError, idbStore };
 };
@@ -817,18 +826,21 @@ window.kakeibo = {
     } catch (e) { throw nice(e); }
   },
   exists: () => vault.exists(),
-  // 合言葉で開く / 新しく作る / バックアップから戻す
+  // 合言葉で開く / 新しく作る / バックアップから戻す / この端末の鍵で開く(resume。開けなければ false)
   async open(how, pass, text) {
     try {
       if (how === 'create') { const l = new Ledger(); await vault.create(pass, l.dump()); ledger = l; }
+      else if (how === 'resume') { const d = await vault.resume(); if (!d) return false; ledger = new Ledger(d); }
       else ledger = new Ledger(how === 'restore' ? await vault.restore(text, pass) : await vault.unlock(pass));
       navigator.storage?.persist?.().catch(() => {});
       await change(() => ledger.runDue());
+      return true;
     } catch (e) { ledger = null; throw nice(e); }
   },
   isOpen: () => Boolean(ledger),
   due: () => change(() => ledger.runDue()),
   backup: () => queue.then(() => vault.backup()),
+  lock: () => queue.then(() => vault.forget()), // 次は合言葉がいる
   erase: () => vault.erase(),
   login(silent = false) {
     const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
@@ -1049,11 +1061,15 @@ setInterval(sync, 5 * 60000); // 開いてる間は5分ごと
 
 // ---- 合言葉 ----
 let restoring = '';
+async function enter() {
+  $('pass').value = $('pass2').value = ''; restoring = ''; $('gate').hidden = true; document.body.classList.remove('locked');
+  await load(true); drawMail(); await sync();
+}
 async function gate() {
   const has = await K.exists();
   $('gate').hidden = false; document.body.classList.add('locked');
   const mode = restoring ? 'restore' : has ? 'unlock' : 'create';
-  $('gateText').textContent = { unlock: '合言葉を入れてね', restore: 'バックアップを作ったときの合言葉を入れてね。', create: '家計簿を開く合言葉を決めてね(8文字以上)。忘れると、くーちゃんにも開けないよ。' }[mode];
+  $('gateText').textContent = { unlock: '合言葉を入れてね。次からは、この端末では入れなくても開くよ。', restore: 'バックアップを作ったときの合言葉を入れてね。', create: '合言葉を決めてね(8文字以上)。入れるのは最初の1回だけだよ。バックアップから戻すときにもいるから、どこかに控えておいてね。' }[mode];
   $('pass2box').hidden = mode !== 'create'; $('gateGo').textContent = { unlock: '開く', restore: '戻す', create: 'はじめる' }[mode];
   $('pass').autocomplete = mode === 'create' ? 'new-password' : 'current-password';
   $('restore').hidden = has || Boolean(restoring); $('erase').hidden = !has;
@@ -1063,8 +1079,7 @@ async function gate() {
     $('gateGo').disabled = true;
     try {
       await K.open(mode, $('pass').value, restoring);
-      $('pass').value = $('pass2').value = ''; restoring = ''; $('gate').hidden = true; document.body.classList.remove('locked');
-      await load(true); drawMail(); await sync();
+      await enter();
     } catch (x) { err.textContent = x.message; } finally { $('gateGo').disabled = false; }
   };
 }
@@ -1076,12 +1091,12 @@ $('backup').onclick = async () => {
   if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = el('a', { href: URL.createObjectURL(file), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 };
-$('lock').onclick = () => location.reload();
+$('lock').onclick = async () => { if (confirm('鍵をかける？次に開くときは合言葉がいるよ。忘れてたら開けないよ。')) { await K.lock(); location.reload(); } };
 let left = 0, day = new Date().toDateString();
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) { left = Date.now(); return; }
   if (!K.isOpen()) return;
-  if (Date.now() - left > 5 * 60000) { location.reload(); return; } // 5分はなれたら閉じる
+  if (Date.now() - left > 50 * 60000) { location.reload(); return; } // Gmailの許可は1時間で切れるので、長くはなれたら開き直してつなぎ直す
   if (day !== new Date().toDateString()) { day = new Date().toDateString(); await K.due(); await load(true); }
   sync();
 });
@@ -1094,6 +1109,8 @@ document.addEventListener('visibilitychange', async () => {
     const ok = await new Promise((r) => navigator.locks.request(`kakeibo-${K.practice}`, { ifAvailable: true }, (l) => { r(Boolean(l)); return l ? new Promise(() => {}) : null; }));
     if (!ok) { $('gate').hidden = false; $('gate').replaceChildren(el('p', { textContent: '別の画面で家計簿を開いてるよ。そっちを閉じてから開き直してね。' })); return; }
   }
-  await K.start(); await gate();
+  await K.start();
+  let opened = false; try { opened = await K.open('resume'); } catch (e) { console.error(e); }
+  await (opened ? enter() : gate());
 })();
 })();
