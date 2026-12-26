@@ -99,8 +99,16 @@ const validMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const SEC = /楽天証券|ラクテンシ[ヨョ]ウケン/;
 const isTsumitate = (t) => t.kind === 'out' && t.src === 'card' && t.amount > 0 && SEC.test(String(t.merchant).normalize('NFKC'));
 
+// カード積立: 明細に出るのは13〜16日(カードの確認をした日)で、買うのは次の月の1日・8日・12日のどれか(積立を始めた時期で決まる)。休みなら次の営業日
+const isBuy = (t) => t.kind === 'move' && t.src === 'card' && t.dst === 'rakutensec';
+function orderDate(date, day) {
+  const [y, m] = date.split('-').map(Number), d = new Date(Date.UTC(y, m, day));
+  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1); // 祝日は、値段のある日を探すときにずれる
+  return d.toISOString().slice(0, 10);
+}
+
 const blank = () => ({
-  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [], funds: [], priceAt: 0,
+  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [], funds: [], buys: [], buyDay: null, priceAt: 0,
   settings: { foodBudget: 40000, includeEatingOut: true }, categories: [...C.CATEGORIES],
   accounts: ACCOUNTS.map(([id, name, type]) => ({ id, name, type, an_amount: null, an_date: null, an_id: null })),
 });
@@ -115,7 +123,8 @@ class Ledger {
       data.accounts.splice(i < 0 ? data.accounts.length : i, 0, { id: 'rakutensec', name: data.accounts.some((a) => a.name === '楽天証券') ? '楽天証券(CSV)' : '楽天証券', type: 'invest', an_amount: null, an_date: null, an_id: null });
     }
     for (const t of data.tx) if (!t.fixed && isTsumitate(t)) Object.assign(t, { kind: 'move', dst: 'rakutensec', category: '' }); // 前に支出で入った分も直す(手で直した記録はそのまま)
-    data.funds ??= []; data.priceAt ??= 0;
+    data.funds ??= []; data.buys ??= []; data.buyDay ??= null; data.priceAt ??= 0;
+    for (const f of data.funds) { f.from ??= data.accounts.find((a) => a.id === 'rakutensec').an_date || ymd(new Date()); f.plan ??= null; }
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
   }
   dump() { return structuredClone({ ...this.d, seen: [...this.seen], mails: [...this.mails] }); }
@@ -170,7 +179,10 @@ class Ledger {
     if (!cur) accs.push(a);
     const v = balance === null ? null : ty === 'card' ? -balance : balance;
     if (ty === 'invest') a.gain = v === null ? null : gain;
-    if (a.id === 'rakutensec') for (const f of this.d.funds) f.base = f.nav || f.base; // 入れた残高は、今の値段での残高
+    if (a.id === 'rakutensec') { // 入れた残高は、今の値段での残高。約定した分が楽天証券に出るのは次の朝なので、今日買った分はまだ入っていない
+      for (const f of this.d.funds) f.base = f.nav || f.base;
+      for (const b of this.d.buys) if (b.date < ymd(now)) for (const p of b.parts) p.base = this.d.funds.find((f) => f.id === p.fund)?.nav || p.base;
+    }
     if (v === null) Object.assign(a, { an_amount: null, an_date: null, an_id: null });
     else if (ty === 'invest' || v !== this.balance(a, ymd(now))) Object.assign(a, { an_amount: v, an_date: ymd(now), an_id: this.d.nextTx - 1 });
   }
@@ -183,34 +195,52 @@ class Ledger {
   balance(a, today) {
     if (a.an_amount === null) return null;
     const after = this.d.tx.filter((t) => t.date <= today && (t.date > a.an_date || (t.date === a.an_date && t.id > a.an_id)));
-    return a.an_amount + (a.id === 'rakutensec' ? this.fundMove() : 0) + total(after.filter((t) => t.dst === a.id && t.kind !== 'out')) - total(after.filter((t) => t.src === a.id && t.kind !== 'in'));
+    const sec = a.id === 'rakutensec';
+    // カード積立は、明細の日ではなく買った日に足す
+    const bought = sec ? total(this.d.tx.filter((t) => isBuy(t) && this.buyDate(t) >= a.an_date && this.buyDate(t) <= today)) : 0;
+    return a.an_amount + (sec ? this.fundMove() : 0) + bought + total(after.filter((t) => t.dst === a.id && t.kind !== 'out' && !(sec && isBuy(t)))) - total(after.filter((t) => t.src === a.id && t.kind !== 'in'));
   }
 
   // ---- 投信 ----
-  // funds: { id, code, name, units(口数), base(残高を入れたときの値段), nav(今の値段), date(その日付) }。値段は1万口あたり
-  // 残高を入れてから値段が動いた分。残高とプラスマイナスの両方に足す
-  fundMove() { return Math.round(this.d.funds.reduce((s, f) => s + (f.nav && f.base ? f.units * (f.nav - f.base) / 10000 : 0), 0)); }
-  // CSVのときは全部入れかえる(同じ投信が特定とNISAに分かれていたらまとめる)
-  setHoldings(list) {
-    const m = new Map();
-    for (const h of list) { const o = m.get(h.name); if (o) o.units += h.units; else m.set(h.name, { id: m.size + 1, code: '', name: text(h.name), units: h.units, base: h.nav, nav: null, date: null }); }
-    this.d.funds = [...m.values()]; this.d.priceAt = 0;
+  // funds: { id, code, name, units(口数), base(残高を入れたときの値段), nav(今の値段), date(その日付), from(口数を入れた日), plan(毎月の積立額) }。値段は1万口あたり
+  // buys: カード積立で買った分 { tx, date(買った日), parts: [{ fund, units, base(買った日の値段) }] }
+  // 残高を入れてから(そのあと買った分は、買った日から)値段が動いた分。残高とプラスマイナスの両方に足す
+  fundMove() {
+    const f = new Map(this.d.funds.map((x) => [x.id, x]));
+    return Math.round(this.d.funds.reduce((n, x) => n + (x.nav && x.base ? x.units * (x.nav - x.base) / 10000 : 0), 0)
+      + this.d.buys.flatMap((b) => b.parts).reduce((n, p) => n + (f.get(p.fund)?.nav ? p.units * (f.get(p.fund).nav - p.base) / 10000 : 0), 0));
   }
-  saveFund({ id, fund, units }) {
+  unitsOf(f) { return f.units + this.d.buys.flatMap((b) => b.parts).reduce((n, p) => n + (p.fund === f.id ? p.units : 0), 0); }
+  order(t) { return orderDate(t.date, this.d.buyDay || 12); }
+  buyDate(t) { return this.d.buys.find((b) => b.tx === t.id)?.date || this.order(t); }
+  setBuyDay({ day }) { must([1, 8, 12].includes(day), '買う日を選んでね'); this.d.buyDay = day; this.d.buys = []; this.d.priceAt = 0; }
+  // CSVのときは全部入れかえる(同じ投信が特定とNISAに分かれていたらまとめる)
+  setHoldings(list, date) {
+    const m = new Map(), old = new Map(this.d.funds.map((f) => [f.name, f]));
+    for (const h of list) { const o = m.get(h.name); if (o) o.units += h.units; else m.set(h.name, { id: m.size + 1, code: '', name: text(h.name), units: h.units, base: h.nav, nav: null, date: null, from: date, plan: old.get(text(h.name))?.plan ?? null }); }
+    this.d.funds = [...m.values()]; this.d.buys = []; this.d.priceAt = 0;
+  }
+  saveFund({ id, fund, units, plan = null }, now = new Date()) {
     must(this.d.accounts.find((a) => a.id === 'rakutensec').an_amount !== null, '先にホームの「楽天証券」に、今の残高とプラスマイナスを入れてね');
     must(Number.isSafeInteger(units) && units > 0 && units <= 1e11, '口数を1以上の整数で入れてね');
+    must(plan === null || (money(plan) && plan > 0), '積立額を1以上の整数で入れてね');
+    this.d.priceAt = 0;
     if (id) {
       const f = this.d.funds.find((x) => x.id === id); must(f, 'その投信は見つからないよ');
-      if (f.nav && f.base) this.settle(f); // ここまでに動いた分は残高に入れておく
-      f.units = units; return;
+      f.plan = plan;
+      if (units !== this.unitsOf(f)) { this.settle(f); f.units = units; f.from = ymd(now); }
+      return;
     }
     must(fund?.code && fund.nav > 0, '投信を選んでね');
     must(!this.d.funds.some((f) => f.code === fund.code), 'その投信はもう入ってるよ');
-    this.d.funds.push({ id: Math.max(0, ...this.d.funds.map((f) => f.id)) + 1, code: fund.code, name: text(fund.name), units, base: fund.nav, nav: fund.nav, date: fund.date });
+    this.d.funds.push({ id: Math.max(0, ...this.d.funds.map((f) => f.id)) + 1, code: fund.code, name: text(fund.name), units, base: fund.nav, nav: fund.nav, date: fund.date, from: ymd(now), plan });
   }
   deleteFund({ id }) { const f = this.d.funds.find((x) => x.id === id); must(f, 'その投信は見つからないよ'); this.settle(f); this.d.funds = this.d.funds.filter((x) => x !== f); }
+  // ここまでに動いた分を残高に入れて、積立で増えた分の口数の記録もまとめる
   settle(f) {
-    const a = this.d.accounts.find((x) => x.id === 'rakutensec'), before = this.fundMove(); if (f.nav) f.base = f.nav;
+    const a = this.d.accounts.find((x) => x.id === 'rakutensec'), before = this.fundMove();
+    if (f.nav) f.base = f.nav;
+    for (const b of this.d.buys) b.parts = b.parts.filter((p) => p.fund !== f.id);
     const d = before - this.fundMove(); if (a.an_amount !== null) a.an_amount += d; if (a.gain != null) a.gain += d;
   }
   setPrices(list, find, at = Date.now()) {
@@ -219,6 +249,30 @@ class Ledger {
       if (p && (!f.date || p.date >= f.date)) Object.assign(f, { code: p.code, nav: p.nav, date: p.date });
     }
     this.d.priceAt = at;
+  }
+  // どの投信の積立か。積立額が合うもの → 全部の合計が合えば分ける → 1つしか持っていなければそれ。わからなければ null
+  planOf(t) {
+    const fs = this.d.funds, hit = fs.filter((f) => f.plan === t.amount);
+    if (hit.length) { const twins = this.d.tx.filter((x) => isBuy(x) && x.date.slice(0, 7) === t.date.slice(0, 7) && x.amount === t.amount); return [[hit[twins.indexOf(t) % hit.length], t.amount]]; }
+    const planned = fs.filter((f) => f.plan);
+    if (planned.length > 1 && planned.reduce((n, f) => n + f.plan, 0) === t.amount) return planned.map((f) => [f, f.plan]);
+    return fs.length === 1 ? [[fs[0], t.amount]] : null;
+  }
+  // 値段を調べる必要のある積立。latest=値段が出ているいちばん新しい日
+  buysToPrice(latest) {
+    const from = this.d.funds.filter((f) => f.code).reduce((m, f) => (f.from < m ? f.from : m), '9999');
+    return this.d.tx.filter((t) => isBuy(t) && this.order(t) <= latest && dayDiff(this.order(t), from) * (this.order(t) < from ? 1 : 0) <= 10 && !this.d.buys.some((b) => b.tx === t.id) && this.planOf(t)?.every(([f]) => f.code)).map((t) => ({ id: t.id, order: this.order(t) }));
+  }
+  // first=注文した日の値段、next=次の営業日の値段(まだなら null)。sameDay(名前)=注文した日の値段で買う投信か
+  recordBuy(id, first, next, sameDay) {
+    const t = this.d.tx.find((x) => x.id === id), plan = t && isBuy(t) && this.planOf(t); if (!plan || this.d.buys.some((b) => b.tx === id)) return;
+    const anchor = this.d.accounts.find((a) => a.id === 'rakutensec').an_date || '', parts = []; let date = '';
+    for (const [f, yen] of plan) {
+      const day = sameDay(f.name) ? first : next, p = day?.list.find((x) => x.code === f.code); if (!p) return; // まだ買えていない
+      if (day.date > date) date = day.date;
+      if (day.date >= f.from) parts.push({ fund: f.id, units: Math.floor(yen * 10000 / p.nav), base: day.date >= anchor ? p.nav : f.base });
+    }
+    this.d.buys.push({ tx: id, date, parts });
   }
 
   // ---- 記録を入れる・まとめる ----
@@ -273,7 +327,7 @@ class Ledger {
       }
       if (balance) {
         const a = accs.find((x) => x.id === balance.account);
-        if (a && (a.an_date === null || balance.date >= a.an_date)) { if (holdings) this.setHoldings(holdings); Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER, ...('gain' in balance && { gain: balance.gain }) }); }
+        if (a && (a.an_date === null || balance.date >= a.an_date)) { if (holdings) this.setHoldings(holdings, balance.date); Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER, ...('gain' in balance && { gain: balance.gain }) }); }
         else out.stale = true; // もっと新しい残高が入っている
       }
       return out;
@@ -299,6 +353,7 @@ class Ledger {
   }
   update(b) {
     const t = this.get(b.id), r = this.check(b), changed = r.category !== t.category || r.merchant !== t.merchant;
+    if (r.amount !== t.amount || r.date !== t.date || r.kind !== t.kind || r.src !== t.src || r.dst !== t.dst) { this.d.buys = this.d.buys.filter((x) => x.tx !== t.id); this.d.priceAt = 0; }
     Object.assign(t, r, { fixed: 1 });
     if (r.kind === 'out' && changed) this.learn(r.merchant, r.category);
   }
@@ -312,7 +367,7 @@ class Ledger {
   }
   get(id) { const t = this.d.tx.find((x) => x.id === id); must(t, 'その記録は見つからないよ'); return t; }
   remove({ id }) {
-    this.get(id); this.d.tx = this.d.tx.filter((t) => t.id !== id);
+    this.get(id); this.d.tx = this.d.tx.filter((t) => t.id !== id); this.d.buys = this.d.buys.filter((b) => b.tx !== id);
     for (const t of this.d.tx) if (t.maybe_same === id) t.maybe_same = null;
   }
   resolveSame({ id, same }) {
@@ -328,7 +383,7 @@ class Ledger {
     Object.assign(o, { date: main.date, merchant, category, fixed: fx ? 1 : 0, src: main.src || sub.src, dst: main.dst || sub.dst, memo: o.memo || t.memo, ev: t.ev | o.ev });
     for (const x of this.d.tx) if (x.maybe_same === id) x.maybe_same = o.id;
     if (o.maybe_same === o.id) o.maybe_same = null;
-    this.d.tx = this.d.tx.filter((x) => x.id !== id);
+    this.d.tx = this.d.tx.filter((x) => x.id !== id); this.d.buys = this.d.buys.filter((b) => b.tx !== id && b.tx !== o.id);
   }
 
   // ---- 毎月の支払い ----
@@ -386,7 +441,10 @@ class Ledger {
     const back = (i) => ymd(new Date(y, m - 1 - i, 1)).slice(0, 7);
     const out = sum('out', month), income = sum('in', month);
     const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: a.gain == null ? null : a.gain + (a.id === 'rakutensec' ? this.fundMove() : 0), balance: this.balance(a, today), builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
-    const known = accounts.filter((a) => a.balance !== null);
+    const known = accounts.filter((a) => a.balance !== null), hasSec = known.some((a) => a.id === 'rakutensec');
+    // カードには出たけど、まだ買っていない積立
+    const wait = hasSec ? this.d.tx.filter((t) => isBuy(t) && this.buyDate(t) > today) : [];
+    const pending = wait.length ? { amount: total(wait), date: wait.map((t) => this.buyDate(t)).sort()[0] } : null;
     return {
       month, today, settings: s, categories: this.categories(), locked: C.LOCKED, income: C.INCOME,
       total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
@@ -394,8 +452,9 @@ class Ledger {
       unsorted: by['未分類'] || 0,
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
       months: [5, 4, 3, 2, 1, 0].map((i) => ({ month: back(i), total: sum('out', back(i)) })),
-      accounts, assets: known.length ? known.reduce((a, x) => a + x.balance, 0) : null,
-      funds: this.d.funds.map((f) => ({ id: f.id, name: f.name, units: f.units, nav: f.nav, date: f.date, value: f.nav ? Math.round(f.units * f.nav / 10000) : null })), fundDate: this.d.funds.reduce((m, f) => (f.date && f.date > m ? f.date : m), ''),
+      accounts, assets: known.length ? known.reduce((a, x) => a + x.balance, pending?.amount || 0) : null, pending, buyDay: this.d.buyDay,
+      planless: this.d.funds.length > 1 && this.d.tx.some((t) => isBuy(t) && this.buyDate(t) >= this.d.funds[0].from && !this.planOf(t)),
+      funds: this.d.funds.map((f) => ({ id: f.id, name: f.name, units: this.unitsOf(f), plan: f.plan, nav: f.nav, date: f.date, value: f.nav ? Math.round(this.unitsOf(f) * f.nav / 10000) : null })), fundDate: this.d.funds.reduce((m, f) => (f.date && f.date > m ? f.date : m), ''),
       recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
       same: this.sorted().map((t) => this.view(t)).filter((t) => t.maybeSame),
     };
@@ -832,18 +891,20 @@ M['prices'] = (module) => {
 // 投信の値段(基準価額)。三菱UFJアセットマネジメントが公式に出している「投信情報API」を、開いた時に直接読む。
 // どの投信を持っているかが相手にわからないように、いつも全部の投信をまとめて取り、選ぶのはこの端末の中でする。
 const { validDate } = require('./ledger');
-const URL_ = 'https://developer.am.mufg.jp/fund_information_all_latest/';
+const URL_ = 'https://developer.am.mufg.jp/fund_information_all_';
 
 const plain = (s) => String(s ?? '').normalize('NFKC').trim();
 const key = (s) => plain(s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
-async function fetchFunds(fetch_ = fetch) {
+// date を渡すと、その日の値段。休みの日は null
+async function fetchFunds(fetch_ = fetch, date = '') {
   let j;
   try {
-    const r = await fetch_(URL_, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) });
+    const r = await fetch_(URL_ + (date ? `date/base_date/${date.replaceAll('-', '')}/` : 'latest/'), { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(String(r.status));
     j = await r.json();
   } catch { throw new Error('投信の値段を取れなかったよ'); }
+  if (date && j?.errors?.error_list?.some((e) => e.code === 'E00026')) return null;
   const list = (Array.isArray(j?.datasets) ? j.datasets : []).map((x) => ({
     code: String(x.association_fund_cd || ''), name: plain(x.fund_name).slice(0, 100), nav: x.nav, date: String(x.base_date || '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'),
   })).filter((x) => /^[0-9A-Z]{8}$/.test(x.code) && x.name && Number.isFinite(x.nav) && x.nav > 0 && x.nav < 1e8 && validDate(x.date) && !/上場投信|ETF/.test(x.name)); // ETFは値段の数え方がちがう
@@ -858,7 +919,19 @@ function find(name, list, base) {
   const hit = exact || list.filter((x) => key(x.name).length >= 8 && n.startsWith(key(x.name))).sort((a, b) => key(b.name).length - key(a.name).length)[0];
   return hit && near(hit) ? hit : null;
 }
-module.exports = { fetchFunds, find };
+// 注文した日(休みなら次の営業日)と、その次の営業日の値段。get(日付) は一覧か null
+async function buyPrices(order, latest, get) {
+  const out = [], d = new Date(`${order}T00:00:00Z`);
+  for (let i = 0; i < 20 && out.length < 2; i++, d.setUTCDate(d.getUTCDate() + 1)) {
+    const date = d.toISOString().slice(0, 10); if (date > latest) break;
+    if ([0, 6].includes(d.getUTCDay())) continue;
+    const list = await get(date); if (list) out.push({ date, list });
+  }
+  return [out[0] || null, out[1] || null];
+}
+// 国内のものだけの投信は注文した日の値段、海外が入る投信は次の営業日の値段で買う(名前で見分ける)
+const sameDay = (name) => /国内|日本株|日経|TOPIX|JPX/i.test(plain(name)) && !/除く日本|先進国|新興国|世界|米国|バランス/.test(plain(name));
+module.exports = { fetchFunds, find, buyPrices, sameDay };
 };
 M['main'] = (module) => {
 // 画面(ui.js)と家計簿の本体をつなぐ。サーバーは使わず、全部この端末の中で動く。
@@ -909,9 +982,16 @@ async function fundList() {
   if (!funds || Date.now() - funds.at > 3 * 3600000) funds = { at: Date.now(), list: await prices.fetchFunds() };
   return funds.list;
 }
+const days = new Map(); // 日付 → その日の値段(休みは null)
+async function priceBuys(latest) {
+  const get = async (date) => { if (!days.has(date)) days.set(date, await prices.fetchFunds(undefined, date)); return days.get(date); };
+  try {
+    for (const b of ledger.buysToPrice(latest)) { const [first, next] = await prices.buyPrices(b.order, latest, get); if (first) await change(() => ledger.recordBuy(b.id, first, next, prices.sameDay)); }
+  } catch (e) { ledger.d.priceAt = 0; throw e; } // 次に開いたときにもう一回
+}
 async function updatePrices() {
   const d = ledger?.d; if (!d?.funds.length || Date.now() - d.priceAt < 3 * 3600000) return;
-  try { const list = await fundList(); await change(() => ledger.setPrices(list, prices.find)); } catch (e) { if (log[0]?.text !== e.message) say(false, e.message); }
+  try { const list = await fundList(); await change(() => ledger.setPrices(list, prices.find)); await priceBuys(list.reduce((m, x) => (x.date > m ? x.date : m), '')); } catch (e) { if (log[0]?.text !== e.message) say(false, e.message); }
 }
 
 const L = (name) => (b) => change(() => ledger[name](b));
@@ -920,7 +1000,8 @@ const actions = {
   '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
   '/api/account/save': L('saveAccount'), '/api/account/delete': L('deleteAccount'), '/api/rec/save': L('saveRec'), '/api/rec/delete': L('deleteRec'),
   '/api/fund/delete': L('deleteFund'), '/api/prices': updatePrices, '/api/funds': async () => ({ list: await fundList() }),
-  '/api/fund/save': async ({ id, code, units }) => { const fund = id ? null : (await fundList()).find((x) => x.code === code); await change(() => ledger.saveFund({ id, fund, units })); },
+  '/api/buyday': async (b) => { await change(() => ledger.setBuyDay(b)); await updatePrices(); },
+  '/api/fund/save': async ({ id, code, units, plan }) => { const fund = id ? null : (await fundList()).find((x) => x.code === code); await change(() => ledger.saveFund({ id, fund, units, plan })); await updatePrices(); },
   '/api/upload': async ({ name, bytes }) => {
     if (bytes.length > 10 * 1024 * 1024) throw new InputError('ファイルが大きすぎるよ');
     try {
@@ -1061,7 +1142,7 @@ function draw() {
   bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => { $('q').value = ''; go('list', n); });
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total })));
   $('accs').replaceChildren(D.assets === null ? none('口座を押して今の残高を入れると、そのあとの入出金を足し引きして出すよ。') : line('合計', D.accounts.some((a) => a.type === 'invest' && a.balance !== null) ? '証券も入ってるよ' : '', yen(D.assets), null, 'sum'),
-    ...D.accounts.map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))));
+    ...D.accounts.map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))), ...(D.pending ? [line('積立で買う予定', `楽天カードで払った分。${md(D.pending.date)}ごろに楽天証券に入るよ`, yen(D.pending.amount))] : []));
 
   keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.filter((a) => a.type !== 'invest').map((a) => [a.id, a.name])]));
   keep($('fc'), options([['', 'すべて'], ...D.categories.map((c) => [c, c]), ['@in', '収入'], ['@move', '振替']]));
@@ -1072,6 +1153,7 @@ function draw() {
 
   if (!$('settings').contains(document.activeElement)) { $('budget').value = st.foodBudget.toLocaleString('ja-JP'); $('eatOut').checked = st.includeEatingOut; }
   $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${r.category}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('まだないよ。')]));
+  $('buyDay').value = String(D.buyDay || ''); $('planless').hidden = !D.planless;
   $('funds').replaceChildren(...(D.funds.length ? D.funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
   $('catset').replaceChildren(...D.categories.map((c) => (D.locked.includes(c) ? el('button', { textContent: c, disabled: true, title: '計算で使うから変えられないよ' }) : el('button', { textContent: c, onclick: () => catForm(c) }))));
   $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${r.category}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
@@ -1142,12 +1224,12 @@ async function fundForm(f) {
   $('error').hidden = true;
   let list = [];
   if (!f) { $('addFund').disabled = true; try { ({ list } = await api('/api/funds', {})); } catch (e) { fail(e); return; } finally { $('addFund').disabled = false; } }
-  const units = amountInput(f?.units), q = input('', { placeholder: 'オールカントリー', type: 'search' }), sel = el('select');
+  const units = amountInput(f?.units), plan = amountInput(f?.plan), q = input('', { placeholder: 'オールカントリー', type: 'search' }), sel = el('select');
   const flat = (s) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const show = () => { const hit = list.filter((x) => flat(x.name).includes(flat(q.value))); sel.replaceChildren(...options([['', hit.length ? `選んでね(${hit.length}本)` : '見つからないよ'], ...hit.map((x) => [x.code, x.name])], hit.length === 1 ? hit[0].code : '')); };
   q.oninput = show; show();
-  openForm(f ? f.name : '投信を追加', [...(f ? [] : [field('名前で探す', q), field('投信', sel)]), field('持ってる口数', units), none('口数は楽天証券の「保有商品」で見られるよ。買い足したら、ここの口数と、ホームの楽天証券の残高を直してね。')],
-    () => ['/api/fund/save', { id: f?.id, code: sel.value, units: num(units) }],
+  openForm(f ? f.name : '投信を追加', [...(f ? [] : [field('名前で探す', q), field('投信', sel)]), field('持ってる口数', units), field('毎月のカード積立額(円)。してなければ空', plan), none('口数は楽天証券の「保有商品」で見られるよ。カード積立の分は、買った日の値段で口数が勝手に増えるよ。ほかに買い足したり売ったりしたら、ここの口数と、ホームの楽天証券の残高を直してね。')],
+    () => ['/api/fund/save', { id: f?.id, code: sel.value, units: num(units), plan: plan.value.trim() ? toInt(plan.value) || 0 : null }],
     f && { ask: `${f.name}を消す？値段を自動で取らなくなるよ。残高はそのまま残るよ。`, path: '/api/fund/delete', data: { id: f.id } });
 }
 function recForm(r) {
@@ -1180,7 +1262,8 @@ $('settings').onsubmit = async (e) => {
 const move = (n) => { const [y, m] = month.split('-').map(Number), d = new Date(y, m - 1 + n, 1); month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; load(true); };
 $('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
 let timer; $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 200); }; $('fc').onchange = () => load(true);
-$('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('addFund').onclick = () => fundForm(); $('addRec').onclick = () => recForm(); $('addCat').onclick = () => catForm();
+$('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('buyDay').onchange = () => { const day = Number($('buyDay').value); $('buyDay').blur(); if (day) act('/api/buyday', { day }); };
+$('addFund').onclick = () => fundForm(); $('addRec').onclick = () => recForm(); $('addCat').onclick = () => catForm();
 $('pick').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const f = $('file').files[0]; $('file').value = ''; if (!f) return;

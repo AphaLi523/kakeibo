@@ -27,3 +27,4 @@ header{padding-top:max(12px,env(safe-area-inset-top))}
 .gain{display:grid;grid-template-columns:auto 1fr;gap:8px}.gain[hidden]{display:none}
 .line>span{min-width:0;overflow-wrap:anywhere}
 .line>b{flex:none}
+#buyDay{max-width:100%}

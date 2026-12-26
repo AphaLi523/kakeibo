@@ -52,7 +52,9 @@
     <section><h2>予算</h2><form id="settings"><label>食費の予算(1か月) <input id="budget" inputmode="numeric" autocomplete="off"></label>
       <label><input id="eatOut" type="checkbox"> 外食も食費に入れる</label><div class="row"><button class="pri">保存</button><span id="saved" role="status"></span></div></form></section>
     <section><div class="hd"><h2>毎月の支払い</h2><button id="addRec">追加</button></div><p class="note">家賃やサブスクを入れておくと、支払日に勝手に記録するよ。</p><div id="recs"></div></section>
-    <section><div class="hd"><h2>楽天証券の投信</h2><button id="addFund">追加</button></div><p class="note">入れておくと、開いた時に新しい値段を取って、残高とプラスマイナスを計算し直すよ。自動で取れるのは三菱UFJアセットマネジメントの投信(eMAXIS Slimなど)だけだよ。</p><div id="funds"></div></section>
+    <section><div class="hd"><h2>楽天証券の投信</h2><button id="addFund">追加</button></div><p class="note">入れておくと、開いた時に新しい値段を取って、残高とプラスマイナスを計算し直すよ。自動で取れるのは三菱UFJアセットマネジメントの投信(eMAXIS Slimなど)だけだよ。</p>
+      <label class="small">カード積立で買う日 <select id="buyDay"><option value="">選んでね(今は12日で計算)</option><option value="1">1日(2021年6月19日までに始めた)</option><option value="8">8日(2024年8月24日までに始めた)</option><option value="12">12日(2024年8月25日からあとに始めた)</option></select></label>
+      <p id="planless" class="bad" hidden>どの投信の積立かわからない分があるよ。投信を押して、毎月の積立額を入れてね。</p><div id="funds"></div></section>
     <section><div class="hd"><h2>分類</h2><button id="addCat">追加</button></div><div id="catset" class="chips"></div></section>
     <section><h2>バックアップ</h2><p class="note">家計簿はこの端末の中だけにあるよ。なくしたときのために、たまに書き出してね。合言葉がないと開けない形で出るよ。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></section>
     <section class="wide"><h2>覚えたお店</h2><div id="rules"></div></section>
