@@ -95,6 +95,10 @@ function validDate(s) {
 }
 const validMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 
+// 楽天カードでの投信の積立。使ったお金ではなく、楽天証券に移したお金として数える
+const SEC = /楽天証券|ラクテンシ[ヨョ]ウケン/;
+const isTsumitate = (t) => t.kind === 'out' && t.src === 'card' && t.amount > 0 && SEC.test(String(t.merchant).normalize('NFKC'));
+
 const blank = () => ({
   version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [],
   settings: { foodBudget: 40000, includeEatingOut: true }, categories: [...C.CATEGORIES],
@@ -110,6 +114,7 @@ class Ledger {
       const i = data.accounts.findIndex((a) => a.id === 'cash');
       data.accounts.splice(i < 0 ? data.accounts.length : i, 0, { id: 'rakutensec', name: data.accounts.some((a) => a.name === '楽天証券') ? '楽天証券(CSV)' : '楽天証券', type: 'invest', an_amount: null, an_date: null, an_id: null });
     }
+    for (const t of data.tx) if (!t.fixed && isTsumitate(t)) Object.assign(t, { kind: 'move', dst: 'rakutensec', category: '' }); // 前に支出で入った分も直す(手で直した記録はそのまま)
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
   }
   dump() { return structuredClone({ ...this.d, seen: [...this.seen], mails: [...this.mails] }); }
@@ -183,9 +188,12 @@ class Ledger {
   add(rec, from) {
     const ev = EV[from];
     const r = { kind: 'out', merchant: '', src: '', dst: '', memo: '', ...rec };
+    if (from !== 'manual' && isTsumitate(r)) Object.assign(r, { kind: 'move', dst: 'rakutensec', category: '' });
+    // 速報メールには店名がないので、積立でもいったん支出で入る。あとから店名がわかったら(逆の順でも)同じ1件にする
+    const nameless = (a, b) => a.kind === 'out' && !a.merchant && !a.fixed && a.src === 'card' && b.kind === 'move' && b.src === 'card' && b.dst === 'rakutensec' && a.date === b.date;
     const fits = (a, b) => !a || !b || a === b;
     // 同じ所からの記録をまだ持っていない、同じ金額・合う口座の取引を探す
-    const near = this.d.tx.filter((t) => t.amount === r.amount && t.kind === r.kind && !(t.ev & ev) && dayDiff(t.date, r.date) <= 5 && fits(t.src, r.src) && fits(t.dst, r.dst));
+    const near = this.d.tx.filter((t) => t.amount === r.amount && (t.kind === r.kind || nameless(t, r) || nameless(r, t)) && !(t.ev & ev) && dayDiff(t.date, r.date) <= 5 && fits(t.src, r.src) && fits(t.dst, r.dst));
     // 毎月の支払いは、口座と金額が同じなら日付や名前が少しちがっても同じ支払い
     const recHit = near.find((t) => (t.ev | ev) & EV.rec && r.src && t.src === r.src);
     const bare = (s) => C.norm(s).replace(/^(paypay|ペイペイ)[*\-\/ ]*/, '');
@@ -202,6 +210,7 @@ class Ledger {
     return { id, merged: false };
   }
   merge(t, r, ev) {
+    if (r.kind === 'move') t.kind = 'move'; // 店名のない速報が、積立だとわかった
     const recSide = t.ev & EV.rec;
     const merchant = recSide ? t.merchant : r.merchant || t.merchant;
     const category = t.kind === 'move' ? '' : t.fixed ? t.category : r.category || (t.kind === 'out' ? this.classify(merchant) : t.category);
@@ -354,11 +363,11 @@ class Ledger {
     };
   }
 }
-module.exports = { Ledger, InputError, validDate, ymd };
+module.exports = { SEC, Ledger, InputError, validDate, ymd };
 };
 M['importers'] = (module) => {
 // CSVとメールから「日付・店名・金額」だけを取り出す。ほかの列はここで捨てる。
-const { validDate, ymd } = require('./ledger');
+const { validDate, ymd, SEC } = require('./ledger');
 
 class FormatError extends Error {}
 
@@ -478,7 +487,7 @@ function readBank(body, col, bad, bank) {
     const merchant = bankName([r[c.n], c.n2 >= 0 ? r[c.n2] : ''].filter(Boolean).join(' ')), n = merchant.toLowerCase().replace(/\s/g, '');
     const rec = { kind: v < 0 ? 'out' : 'in', date, amount: Math.abs(v), merchant, src: v < 0 ? bank : '', dst: v < 0 ? '' : bank, externalId: [bank, date, v, n, left].join('|') };
     // 自分の口座どうしの移動は、支出や収入に数えない
-    const other = /atm|現金|キャッシュカード/.test(n) ? 'cash' : /デビット/.test(n) ? '' : /楽天証券|ラクテンシ[ヨョ]ウケン/.test(n) ? 'rakutensec' : /(paypay|ペイペイ)カ[ー-]ド/.test(n) ? 'paypaycard' : /paypay|ペイペイ/.test(n) ? 'paypay' : v < 0 && /(楽天|ラクテン)カ[ー-]ド/.test(n) ? 'card' : '';
+    const other = /atm|現金|キャッシュカード/.test(n) ? 'cash' : /デビット/.test(n) ? '' : SEC.test(n) ? 'rakutensec' : /(paypay|ペイペイ)カ[ー-]ド/.test(n) ? 'paypaycard' : /paypay|ペイペイ/.test(n) ? 'paypay' : v < 0 && /(楽天|ラクテン)カ[ー-]ド/.test(n) ? 'card' : '';
     if (other) { rec.kind = 'move'; rec[v < 0 ? 'dst' : 'src'] = other; }
     else if (v > 0 && /給与|給料|賞与|報酬|キユウヨ|キュウヨ/.test(merchant)) rec.category = '給与・報酬';
     records.push(rec);
