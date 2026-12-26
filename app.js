@@ -1,0 +1,1099 @@
+'use strict';(() => {
+const M = {}, C = {}, require = (n) => { n = n.slice(2); if (!C[n]) { const m = { exports: {} }; C[n] = m; M[n](m); } return C[n].exports; };
+const Buffer = (() => { const module = {};
+// importers.js が使うぶんだけの、小さい Buffer(ブラウザ用)
+class Buffer extends Uint8Array {
+  static from(v, enc) {
+    if (typeof v !== 'string') return Object.setPrototypeOf(new Uint8Array(v), Buffer.prototype);
+    let u;
+    if (enc === 'base64') u = Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/]/g, '')), (c) => c.charCodeAt(0));
+    else if (enc === 'latin1') u = Uint8Array.from(v, (c) => c.charCodeAt(0) & 255);
+    else u = new TextEncoder().encode(v);
+    return Object.setPrototypeOf(u, Buffer.prototype);
+  }
+  toString(enc) {
+    if (enc !== 'latin1' && enc !== 'base64') return new TextDecoder().decode(this);
+    let s = '';
+    for (let i = 0; i < this.length; i += 8192) s += String.fromCharCode.apply(null, this.subarray(i, i + 8192));
+    return enc === 'base64' ? btoa(s) : s;
+  }
+}
+module.exports = { Buffer };
+return module.exports.Buffer; })();
+M['classify'] = (module) => {
+// お店の名前から分類を決める(前の「わたしの家計簿」の分け方を引きつぎ)
+const CATEGORIES = ['食費', '外食', '日用品', '家賃・住居', '水道・光熱費', '通信費', '交通費', '衣服・美容', '趣味・娯楽', '機材・ソフト', '学び・仕事', '医療・健康', 'その他', '未分類'];
+const LOCKED = ['食費', '外食', 'その他', '未分類']; // 計算で使うので消せない
+const INCOME = ['給与・報酬', 'ポイント', 'その他の収入'];
+
+function norm(s) {
+  return String(s ?? '').normalize('NFKC').toLowerCase().replace(/[‐‑–—−]/g, '-').replace(/\s+/g, '');
+}
+// 「ローソン 渋谷店」「ローソン 新宿店」を同じ店とみなすためのキー
+function shopKey(name) {
+  const n = String(name ?? '').normalize('NFKC').trim();
+  const cut = n.replace(/[\s/・-]+[^\s/・-]*(店|支店|本店|営業所|駅前)$/u, '');
+  return norm(cut.length >= 2 ? cut : n);
+}
+// 上から順に調べて、最初に当たったもの
+const WORDS = [
+  ['日用品', 'スギ薬局 コスモス薬品 ウエルシア'], ['交通費', 'モバイルsuica'], ['外食', 'ガスト'],
+  ['家賃・住居', '家賃 賃料 管理費 不動産 レオパレス 大東建託 ur賃貸'],
+  ['水道・光熱費', '電力 電気 ガス 水道 でんき エネルギー'],
+  ['通信費', 'ドコモ docomo ソフトバンク softbank ワイモバイル 楽天モバイル povo uqモバイル ahamo linemo au料金 nuro 携帯'],
+  ['交通費', 'suica pasmo icoca jr 鉄道 電鉄 メトロ 高速バス 都営バス 交通局 タクシー go株式会社 uber*trip etc 高速道路 駐車 タイムズ パーキング ana jal eneos 出光'],
+  ['機材・ソフト', 'サウンドハウス 島村楽器 石橋楽器 楽器 plugin splice adobe steinberg nativeinstruments izotope'],
+  ['学び・仕事', '書店 紀伊國屋 ジュンク堂 学費 授業 受験 udemy 文房具'],
+  ['趣味・娯楽', 'netflix spotify youtube 映画 シネマ カラオケ ビッグエコー まねきねこ nintendo 任天堂 playstation steam ゲーム チケット ぴあ ローチケ イープラス アニメイト tower tsutaya disney apple.com/bill'],
+  ['医療・健康', '薬局 病院 クリニック 医院 歯科 眼科 皮膚科 調剤 ジム'],
+  ['衣服・美容', 'ユニクロ uniqlo ジーユー zozo しまむら zara h&m 美容 ヘア サロン hotpepperbeauty abc-mart 無印良品'],
+  ['外食', 'マクドナルド モスバーガー ケンタッキー スターバックス スタバ starbucks ドトール タリーズ コメダ カフェ 珈琲 コーヒー 喫茶 サイゼリヤ デニーズ ジョナサン 吉野家 松屋 すき家 なか卯 丸亀 はなまる 王将 日高屋 ラーメン らーめん 寿司 スシロー 焼肉 居酒屋 鳥貴族 食堂 レストラン カレー ピザ バーガー サブウェイ ミスタードーナツ ubereats 出前館 うどん そば 定食 大戸屋 やよい軒'],
+  ['日用品', 'マツモトキヨシ マツキヨ ツルハ サンドラッグ ココカラファイン クリエイト ドラッグ ダイソー daiso セリア キャンドゥ ニトリ カインズ コーナン ホームセンター ロフト ハンズ ドンキ ドン・キホーテ クリーニング'],
+  ['食費', 'セブン-イレブン セブンイレブン ファミリーマート ファミマ ローソン ミニストップ デイリーヤマザキ ニューデイズ newdays イオン マックスバリュ まいばすけっと 西友 seiyu ライフ 業務スーパー オーケー サミット マルエツ イトーヨーカドー 東急ストア ヤオコー ベルク ロピア オオゼキ スーパー 成城石井 カルディ コープ 生協 ベーカリー パン屋 青果 精肉 鮮魚 コストコ'],
+].map(([c, s]) => [c, s.split(' ').map((w) => {
+  const n = norm(w);
+  const short = /^[a-z]{1,3}$/.test(n) && new RegExp(`(^|[^a-z])${n}([^a-z]|$)`); // 短い英字は単語としてだけ当てる
+  return short ? (t) => short.test(t) : (t) => t.includes(n);
+})]);
+
+function classify(name, rules) {
+  const n = norm(name), k = shopKey(name);
+  if (!n) return '未分類';
+  let best = null;
+  for (const r of rules) {
+    if (r.merchant === k) return r.category;
+    if (r.merchant.length >= 3 && n.startsWith(r.merchant) && (!best || r.merchant.length > best.merchant.length)) best = r;
+  }
+  if (best) return best.category;
+  for (const [c, tests] of WORDS) if (tests.some((t) => t(n))) return c;
+  return '未分類';
+}
+module.exports = { CATEGORIES, LOCKED, INCOME, norm, shopKey, classify };
+};
+M['ledger'] = (module) => {
+// 家計簿の本体(スマホ版)。データは普通のオブジェクトで持ち、保存するときは vault.js がまるごと暗号化する。
+// 支出(out)・収入(in)・振替(move)を1つの表に入れる。src=出ていった口座、dst=入った口座('' はまだ不明)
+const C = require('./classify');
+
+const EV = { manual: 1, flash: 2, final: 4, cardcsv: 8, paypay: 16, bank: 32, rec: 64, old: 128 }; // どこから来た記録か
+const STATEMENT = EV.cardcsv | EV.paypay | EV.bank;
+const ACCOUNTS = [['card', '楽天カード', 'card'], ['paypay', 'PayPay残高', 'pay'], ['paypaycard', 'PayPayカード', 'card'], ['rakuten', '楽天銀行', 'bank'], ['yucho', 'ゆうちょ銀行', 'bank'], ['cash', '現金', 'cash']];
+
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dayDiff = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
+const text = (s, n = 100) => String(s ?? '').trim().slice(0, n);
+class InputError extends Error {}
+const must = (ok, msg) => { if (!ok) throw new InputError(msg); };
+const money = (n) => Number.isSafeInteger(n) && Math.abs(n) <= 1e10;
+const total = (list) => list.reduce((a, t) => a + t.amount, 0);
+
+function validDate(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(+d) && d.toISOString().slice(0, 10) === s;
+}
+const validMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+
+const blank = () => ({
+  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [],
+  settings: { foodBudget: 40000, includeEatingOut: true }, categories: [...C.CATEGORIES],
+  accounts: ACCOUNTS.map(([id, name, type]) => ({ id, name, type, an_amount: null, an_date: null, an_id: null })),
+});
+
+class Ledger {
+  constructor(data) { this.load(data || blank()); }
+  load(data) {
+    must(data?.version === 1, 'このデータの形は読めないよ。アプリを新しくしてね');
+    this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
+  }
+  dump() { return structuredClone({ ...this.d, seen: [...this.seen], mails: [...this.mails] }); }
+  transaction(fn) {
+    if (this.busy) return fn();
+    const before = this.dump(); this.busy = true;
+    try { return fn(); } catch (e) { this.load(before); throw e; } finally { this.busy = false; }
+  }
+  firstTime(key) { if (this.seen.has(key)) return false; this.seen.add(key); return true; }
+
+  // ---- 設定・分類・口座 ----
+  saveSettings({ foodBudget, includeEatingOut }) {
+    must(money(foodBudget) && foodBudget >= 0, '予算は0以上の整数で入れてね');
+    this.d.settings = { foodBudget, includeEatingOut: Boolean(includeEatingOut) };
+  }
+  categories() { return [...this.d.categories]; }
+  classify(name) { return C.classify(name, this.d.rules); }
+  addCategory(n) { this.d.categories.splice(this.d.categories.indexOf('その他'), 0, n); }
+  saveCategory({ old, name }) {
+    const n = text(name, 20), d = this.d;
+    must(n && n !== '振替' && !C.INCOME.includes(n), '分類の名前を入れてね');
+    if (n === old) return;
+    must(!d.categories.includes(n), '同じ名前の分類があるよ');
+    if (!old) { this.addCategory(n); return; }
+    must(d.categories.includes(old) && !C.LOCKED.includes(old), 'この分類は変えられないよ');
+    d.categories[d.categories.indexOf(old)] = n;
+    for (const x of [...d.tx.filter((t) => t.kind === 'out'), ...d.rules, ...d.recs]) if (x.category === old) x.category = n;
+  }
+  deleteCategory({ name }) {
+    const d = this.d;
+    must(d.categories.includes(name) && !C.LOCKED.includes(name), 'この分類は消せないよ');
+    d.categories = d.categories.filter((c) => c !== name); d.rules = d.rules.filter((r) => r.category !== name);
+    for (const t of d.tx) if (t.kind === 'out' && t.category === name) { t.category = '未分類'; t.fixed = 0; }
+    for (const r of d.recs) if (r.category === name) r.category = '未分類';
+  }
+  forget({ merchant }) { this.d.rules = this.d.rules.filter((r) => r.merchant !== merchant); }
+
+  // balance: null=残高を使わない / 数字=今の残高(カードは、これから引き落とされる金額)
+  saveAccount({ id, name, type, balance }, now = new Date()) {
+    const n = text(name, 30), accs = this.d.accounts;
+    must(n, '口座の名前を入れてね');
+    must(balance === null || money(balance), '残高を数字で入れてね');
+    const cur = id ? accs.find((a) => a.id === id) : null;
+    must(!id || cur, 'その口座は見つからないよ');
+    const ty = cur ? cur.type : type;
+    must(['bank', 'pay', 'card', 'cash'].includes(ty), '口座の種類を選んでね');
+    must(!accs.some((a) => a.name === n && a.id !== id), '同じ名前の口座があるよ');
+    const a = cur || { id: `a${Date.now().toString(36)}`, type: ty, an_amount: null, an_date: null, an_id: null };
+    a.name = n;
+    if (!cur) accs.push(a);
+    const v = balance === null ? null : ty === 'card' ? -balance : balance;
+    if (v === null) Object.assign(a, { an_amount: null, an_date: null, an_id: null });
+    else if (v !== this.balance(a, ymd(now))) Object.assign(a, { an_amount: v, an_date: ymd(now), an_id: this.d.nextTx - 1 });
+  }
+  deleteAccount({ id }) {
+    must(!ACCOUNTS.some((a) => a[0] === id), '最初からある口座は消せないよ');
+    this.d.accounts = this.d.accounts.filter((a) => a.id !== id);
+    for (const x of [...this.d.tx, ...this.d.recs]) { if (x.src === id) x.src = ''; if (x.dst === id) x.dst = ''; }
+  }
+  // 残高 = 入れた残高 + それより後の入出金
+  balance(a, today) {
+    if (a.an_amount === null) return null;
+    const after = this.d.tx.filter((t) => t.date <= today && (t.date > a.an_date || (t.date === a.an_date && t.id > a.an_id)));
+    return a.an_amount + total(after.filter((t) => t.dst === a.id && t.kind !== 'out')) - total(after.filter((t) => t.src === a.id && t.kind !== 'in'));
+  }
+
+  // ---- 記録を入れる・まとめる ----
+  add(rec, from) {
+    const ev = EV[from];
+    const r = { kind: 'out', merchant: '', src: '', dst: '', memo: '', ...rec };
+    const fits = (a, b) => !a || !b || a === b;
+    // 同じ所からの記録をまだ持っていない、同じ金額・合う口座の取引を探す
+    const near = this.d.tx.filter((t) => t.amount === r.amount && t.kind === r.kind && !(t.ev & ev) && dayDiff(t.date, r.date) <= 5 && fits(t.src, r.src) && fits(t.dst, r.dst));
+    // 毎月の支払いは、口座と金額が同じなら日付や名前が少しちがっても同じ支払い
+    const recHit = near.find((t) => (t.ev | ev) & EV.rec && r.src && t.src === r.src);
+    const bare = (s) => C.norm(s).replace(/^(paypay|ペイペイ)[*\-\/ ]*/, '');
+    const name = bare(r.merchant);
+    const clash = (t) => { const b = bare(t.merchant); return r.kind !== 'move' && name && b && !b.includes(name) && !name.includes(b); };
+    const same = near.filter((t) => t.date === r.date && !clash(t));
+    const hit = recHit || same.find((t) => name && bare(t.merchant) === name) || same[0];
+    if (hit) { this.merge(hit, r, ev); return { id: hit.id, merged: true }; }
+    // 日付がずれている、または店名が違う → 勝手にまとめず聞く
+    const suspect = near.filter((t) => dayDiff(t.date, r.date) <= 3).sort((a, b) => dayDiff(a.date, r.date) - dayDiff(b.date, r.date))[0];
+    const category = r.kind === 'move' ? '' : r.category || (r.kind === 'out' ? this.classify(r.merchant) : 'その他の収入');
+    const id = this.d.nextTx++;
+    this.d.tx.push({ id, kind: r.kind, date: r.date, amount: r.amount, merchant: r.merchant, category, fixed: r.category ? 1 : 0, src: r.src, dst: r.dst, memo: r.memo, ev, maybe_same: suspect?.id ?? null });
+    return { id, merged: false };
+  }
+  merge(t, r, ev) {
+    const recSide = t.ev & EV.rec;
+    const merchant = recSide ? t.merchant : r.merchant || t.merchant;
+    const category = t.kind === 'move' ? '' : t.fixed ? t.category : r.category || (t.kind === 'out' ? this.classify(merchant) : t.category);
+    Object.assign(t, { merchant, category, fixed: t.fixed || r.category ? 1 : 0, date: recSide && ev & STATEMENT ? r.date : t.date,
+      src: t.src || r.src, dst: t.dst || r.dst, memo: t.memo || r.memo, ev: t.ev | ev });
+  }
+  // 1ファイル(1通)をまとめて入れる。途中で失敗したら全部なかったことにする。
+  importRecords({ kind, records, balance }) {
+    return this.transaction(() => {
+      const count = new Map(), out = { added: 0, merged: 0, skipped: 0 }, accs = this.d.accounts;
+      for (const raw of records) {
+        const { externalId, srcName, dstName, ...r } = raw;
+        if (kind === 'old') { // 前の家計簿からの引っこし
+          const find = (n) => accs.find((a) => C.norm(a.name) === C.norm(n))?.id || (n === 'クレジットカード' ? 'card' : '');
+          r.src = find(srcName); r.dst = find(dstName);
+          if (r.kind === 'out' && r.category && !this.d.categories.includes(r.category)) this.addCategory(r.category);
+        }
+        const base = externalId ? `id|${externalId}` : [r.kind || 'out', r.date, r.amount, C.norm(r.merchant)].join('|');
+        const n = (count.get(base) || 0) + 1;
+        count.set(base, n);
+        if (!this.firstTime(`${kind}|${base}|${n}`)) { out.skipped++; continue; }
+        out[this.add(r, kind).merged ? 'merged' : 'added']++;
+      }
+      if (balance) {
+        const a = accs.find((x) => x.id === balance.account);
+        if (a && (a.an_date === null || balance.date >= a.an_date)) Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER });
+      }
+      return out;
+    });
+  }
+
+  check(b) {
+    const kind = b.kind || 'out', ids = ['', ...this.d.accounts.map((a) => a.id)];
+    must(['out', 'in', 'move'].includes(kind), '種類を選んでね');
+    must(money(b.amount) && b.amount !== 0 && (b.amount > 0 || (kind === 'out' && b.id)), '金額は1以上の整数で入れてね');
+    must(validDate(b.date), '日付がおかしいよ');
+    const src = kind === 'in' ? '' : b.src || '', dst = kind === 'out' ? '' : b.dst || '';
+    must(ids.includes(src) && ids.includes(dst), '口座が見つからないよ');
+    must(kind !== 'move' || src !== dst, '移動元と移動先に別の口座を選んでね');
+    const category = kind === 'move' ? '' : b.category;
+    must(kind === 'move' || (kind === 'in' ? C.INCOME : this.d.categories).includes(category), '分類を選んでね');
+    return { kind, amount: b.amount, date: b.date, src, dst, category, merchant: text(b.merchant), memo: text(b.memo, 200) };
+  }
+  addManual(b) {
+    const r = this.check({ ...b, id: undefined, date: b.date || ymd(new Date()) });
+    const x = this.add(r, 'manual'); if (r.kind === 'out') this.learn(r.merchant, r.category);
+    return x;
+  }
+  update(b) {
+    const t = this.get(b.id), r = this.check(b), changed = r.category !== t.category || r.merchant !== t.merchant;
+    Object.assign(t, r, { fixed: 1 });
+    if (r.kind === 'out' && changed) this.learn(r.merchant, r.category);
+  }
+  setCategory({ id, category }) { this.update({ ...this.get(id), category }); }
+  // 直した分類を覚えて、手で直していない同じ店にも使う
+  learn(name, category) {
+    const key = C.shopKey(name);
+    if (!key || category === '未分類' || this.classify(name) === category) return;
+    this.forget({ merchant: key }); this.d.rules.push({ merchant: key, name, category });
+    for (const o of this.d.tx) if (!o.fixed && o.kind === 'out' && C.shopKey(o.merchant) === key) o.category = category;
+  }
+  get(id) { const t = this.d.tx.find((x) => x.id === id); must(t, 'その記録は見つからないよ'); return t; }
+  remove({ id }) {
+    this.get(id); this.d.tx = this.d.tx.filter((t) => t.id !== id);
+    for (const t of this.d.tx) if (t.maybe_same === id) t.maybe_same = null;
+  }
+  resolveSame({ id, same }) {
+    const t = this.get(id);
+    must(t.maybe_same, 'もう答えてあるよ');
+    if (same !== true) { t.maybe_same = null; return; }
+    const o = this.get(t.maybe_same);
+    // 日付と店名は、明細 → 確定メール → 速報 → 手入力 の順に信じる
+    const rank = (x) => (x.ev & STATEMENT ? 3 : x.ev & EV.final ? 2 : x.ev & EV.flash ? 1 : 0);
+    const [main, sub] = rank(t) >= rank(o) ? [t, o] : [o, t];
+    const merchant = main.merchant || sub.merchant, fx = o.fixed ? o : t.fixed ? t : null;
+    const category = t.kind === 'move' ? '' : fx ? fx.category : t.kind === 'out' ? this.classify(merchant) : main.category;
+    Object.assign(o, { date: main.date, merchant, category, fixed: fx ? 1 : 0, src: main.src || sub.src, dst: main.dst || sub.dst, memo: o.memo || t.memo, ev: t.ev | o.ev });
+    for (const x of this.d.tx) if (x.maybe_same === id) x.maybe_same = o.id;
+    if (o.maybe_same === o.id) o.maybe_same = null;
+    this.d.tx = this.d.tx.filter((x) => x.id !== id);
+  }
+
+  // ---- 毎月の支払い ----
+  saveRec(b, now = new Date()) {
+    const name = text(b.name, 50);
+    must(name, '内容を入れてね');
+    must(money(b.amount) && b.amount > 0, '金額は1以上の整数で入れてね');
+    must(this.d.categories.includes(b.category), '分類を選んでね');
+    must(b.src === '' || this.d.accounts.some((a) => a.id === b.src), '口座が見つからないよ');
+    must(Number.isInteger(b.day) && b.day >= 1 && b.day <= 31, '日にちを選んでね');
+    const v = { name, amount: b.amount, category: b.category, src: b.src, day: b.day };
+    if (b.id) { const r = this.d.recs.find((x) => x.id === b.id); must(r, '見つからないよ'); Object.assign(r, v); }
+    else this.d.recs.push({ id: this.d.nextRec++, ...v, from_month: ymd(new Date(now.getFullYear(), now.getMonth() + (b.nextMonth ? 1 : 0), 1)).slice(0, 7) });
+    this.runDue(now);
+  }
+  deleteRec({ id }) { this.d.recs = this.d.recs.filter((r) => r.id !== id); }
+  runDue(now = new Date()) {
+    const today = ymd(now); let n = 0;
+    for (const r of this.d.recs) {
+      let [y, m] = r.from_month.split('-').map(Number);
+      for (; ; m === 12 ? (y++, m = 1) : m++) {
+        const date = `${y}-${pad(m)}-${pad(Math.min(r.day, new Date(y, m, 0).getDate()))}`; // 31日がない月は月末
+        if (date > today) break;
+        if (!this.firstTime(`rec|${r.id}|${y}-${pad(m)}`)) continue;
+        this.add({ date, amount: r.amount, merchant: r.name, category: r.category, src: r.src }, 'rec'); n++;
+      }
+    }
+    return n;
+  }
+
+  // ---- 見る ----
+  view(t) {
+    const status = t.ev & STATEMENT ? '明細で確認ずみ' : t.ev & EV.final ? '確定メール' : t.ev & EV.flash ? '速報' : t.ev & EV.rec ? '毎月の支払い' : t.ev & EV.old ? '前の家計簿' : '手入力';
+    const o = t.maybe_same && this.d.tx.find((x) => x.id === t.maybe_same);
+    return { id: t.id, kind: t.kind, date: t.date, amount: t.amount, merchant: t.merchant, category: t.category, src: t.src, dst: t.dst, memo: t.memo, status,
+      maybeSame: o ? { date: o.date, merchant: o.merchant } : null };
+  }
+  sorted() { return [...this.d.tx].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1)); }
+  search({ q = '', category = '', month = '' }) {
+    must(!month || validMonth(month), '月がおかしいよ');
+    const k = C.norm(q);
+    const l = this.sorted().filter((t) => (k ? C.norm(t.merchant + t.memo).includes(k) : !month || t.date.startsWith(month))
+      && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && t.category === category)));
+    return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
+  }
+  summary(month, now = new Date()) {
+    must(validMonth(month), '月がおかしいよ');
+    const s = { ...this.d.settings }, today = ymd(now), current = today.slice(0, 7) === month;
+    const sum = (kind, m, to = '31') => total(this.d.tx.filter((t) => t.kind === kind && t.date >= `${m}-01` && t.date <= `${m}-${to}`));
+    const by = {};
+    for (const t of this.d.tx) if (t.kind === 'out' && t.date.startsWith(month)) by[t.category] = (by[t.category] || 0) + t.amount;
+    const spent = (by['食費'] || 0) + (s.includeEatingOut ? by['外食'] || 0 : 0), remaining = s.foodBudget - spent;
+    const [y, m] = month.split('-').map(Number);
+    const daysLeft = current ? new Date(y, m, 0).getDate() - now.getDate() + 1 : 0;
+    const back = (i) => ymd(new Date(y, m - 1 - i, 1)).slice(0, 7);
+    const out = sum('out', month), income = sum('in', month);
+    const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, balance: this.balance(a, today), builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
+    const known = accounts.filter((a) => a.balance !== null);
+    return {
+      month, today, settings: s, categories: this.categories(), locked: C.LOCKED, income: C.INCOME,
+      total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
+      food: { spent, remaining, daysLeft, perDay: daysLeft ? Math.max(0, Math.floor(remaining / daysLeft)) : null },
+      unsorted: by['未分類'] || 0,
+      byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
+      months: [5, 4, 3, 2, 1, 0].map((i) => ({ month: back(i), total: sum('out', back(i)) })),
+      accounts, assets: known.length ? known.reduce((a, x) => a + x.balance, 0) : null,
+      recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
+      same: this.sorted().map((t) => this.view(t)).filter((t) => t.maybeSame),
+    };
+  }
+}
+module.exports = { Ledger, InputError, validDate, ymd };
+};
+M['importers'] = (module) => {
+// CSVとメールから「日付・店名・金額」だけを取り出す。ほかの列はここで捨てる。
+const { validDate } = require('./ledger');
+
+class FormatError extends Error {}
+
+function decode(buf) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch { return new TextDecoder('shift_jis').decode(buf); }
+}
+
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); cell = ''; if (row.some((x) => x.trim())) rows.push(row); row = [];
+    } else cell += c;
+  }
+  if (quoted) throw new FormatError('CSVが途中で切れてるみたい');
+  row.push(cell); if (row.some((x) => x.trim())) rows.push(row);
+  return rows;
+}
+
+function toDate(s) {
+  const m = String(s || '').normalize('NFKC').match(/(\d{4})\s*[\/\-年.]\s*(\d{1,2})\s*[\/\-月.]\s*(\d{1,2})/);
+  if (!m) { const e = String(s || '').trim().match(/^(\d{4})(\d{2})(\d{2})$/); return e && validDate(e.slice(1).join('-')) ? e.slice(1).join('-') : null; }
+  const d = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  return validDate(d) ? d : null;
+}
+
+function toYen(s) {
+  const t = String(s || '').normalize('NFKC').replace(/[,\s円¥\\+]/g, '').replace(/^[△▲]/, '-');
+  return /^-?\d+$/.test(t) ? Number(t) : null;
+}
+
+// 店名の欄にカード番号のような長い数字があったら消す
+const cleanName = (s) => String(s || '').normalize('NFKC').replace(/(?:\d[ \-]?){12,19}/g, '').replace(/\s+/g, ' ').trim().slice(0, 100);
+
+// 銀行の「内容」には相手の口座番号が入ることがあるので、6けた以上の数字も消す
+const bankName = (s) => cleanName(s).replace(/\d{6,}/g, '').replace(/\s+/g, ' ').trim();
+
+function readCsv(buf) {
+  const rows = parseCsv(decode(buf).replace(/^\uFEFF/, ''));
+  const clean = (r) => r.map((x) => x.normalize('NFKC').replace(/\s/g, ''));
+  const KINDS = [
+    ['old', ['日付', '内容', '分類', '金額', '出どころ', '入り先'], readOld],
+    ['paypay', ['取引日', '取引内容', '取引先', '出金金額', '入金金額'], readPayPay],
+    ['yucho', ['取引日', '受入金額', '払出金額'], readBank],
+    ['rakuten', ['取引日', '入出金(円)'], readBank],
+    ['cardcsv', ['利用日', '利用店名', '利用金額'], readCard],
+  ];
+  for (let h = 0; h < Math.min(rows.length, 30); h++) {
+    const head = clean(rows[h]);
+    const col = (n) => head.findIndex((x) => x.startsWith(n));
+    const k = KINDS.find(([, need]) => need.every((n) => col(n) >= 0));
+    if (!k) continue;
+    const bad = (i) => { throw new FormatError(`${h + i + 2}行目の日付か金額が読めなかったよ`); };
+    return k[2](rows.slice(h + 1), col, bad, k[0]);
+  }
+  throw new FormatError('知らない形のCSVだよ(楽天カード、PayPay、楽天銀行、ゆうちょ銀行のCSVを入れてね)');
+}
+
+function readCard(body, col, bad) {
+  const [d, n, a] = [col('利用日'), col('利用店名'), col('利用金額')], records = [];
+  body.forEach((r, i) => {
+    if (!String(r[d] || '').trim()) return; // 海外利用などの補足の行
+    const rec = { date: toDate(r[d]), amount: toYen(r[a]), merchant: cleanName(r[n]), src: 'card' };
+    if (!rec.date || rec.amount === null) bad(i);
+    if (rec.amount) records.push(rec);
+  });
+  return { kind: 'cardcsv', records };
+}
+
+function readPayPay(body, col, bad) {
+  const c = { d: col('取引日'), out: col('出金金額'), in: col('入金金額'), what: col('取引内容'), who: col('取引先'), how: col('取引方法'), id: col('取引番号') };
+  const records = [];
+  body.forEach((r, i) => {
+    const what = String(r[c.what] || '').trim(), date = toDate(r[c.d]);
+    const out = toYen(r[c.out]), inn = toYen(r[c.in]), yen = out || inn;
+    if (!date || (out === null && inn === null)) bad(i);
+    if (!yen || what.startsWith('ポイント')) return; // ポイントの獲得は数えない
+    const how = String(r[c.how] || '').normalize('NFKC');
+    const own = /PayPay\s*(カード|クレジット)/i.test(how) ? 'paypaycard' : /クレジット|VISA|Master|JCB|AMEX/i.test(how) ? 'card' : 'paypay';
+    const name = cleanName(r[c.who]).replace(/^-$/, '') || what;
+    let rec;
+    if (what.includes('チャージ') && inn) rec = { kind: 'move', amount: inn, src: '', dst: 'paypay' };
+    else if (what.includes('出金') && out) rec = { kind: 'move', amount: out, src: 'paypay', dst: '' };
+    else if (out) rec = { kind: 'out', amount: out, src: own };
+    else if (what.includes('返金')) rec = { kind: 'out', amount: -inn, src: own }; // 返金は支出から引く
+    else rec = { kind: 'in', amount: inn, dst: 'paypay' };
+    const id = String(r[c.id] || '').trim();
+    if (id) rec.externalId = [id, what, yen].join('|'); // 照合用。保存するのはハッシュだけ
+    records.push({ ...rec, date, merchant: name });
+  });
+  return { kind: 'paypay', records };
+}
+
+function readBank(body, col, bad, bank) {
+  const yucho = bank === 'yucho';
+  const c = yucho ? { d: col('取引日'), in: col('受入金額'), out: col('払出金額'), n: col('詳細1'), n2: col('詳細2'), b: col('現在') }
+    : { d: col('取引日'), v: col('入出金(円)'), n: col('入出金内容'), n2: -1, b: col('取引後残高') };
+  const records = [], bals = [];
+  body.forEach((r, i) => {
+    if (!String(r[c.d] || '').trim()) return;
+    const date = toDate(r[c.d]), v = yucho ? (toYen(r[c.in]) || 0) - (toYen(r[c.out]) || 0) : toYen(r[c.v]);
+    if (!date || v === null || (yucho && !v)) bad(i);
+    const left = c.b >= 0 ? toYen(r[c.b]) : null;
+    if (left !== null) bals.push({ date, amount: left });
+    if (!v) return;
+    const merchant = bankName([r[c.n], c.n2 >= 0 ? r[c.n2] : ''].filter(Boolean).join(' ')), n = merchant.toLowerCase().replace(/\s/g, '');
+    const rec = { kind: v < 0 ? 'out' : 'in', date, amount: Math.abs(v), merchant, src: v < 0 ? bank : '', dst: v < 0 ? '' : bank, externalId: [bank, date, v, n, left].join('|') };
+    // 自分の口座どうしの移動は、支出や収入に数えない
+    const other = /atm|現金|キャッシュカード/.test(n) ? 'cash' : /デビット/.test(n) ? '' : /(paypay|ペイペイ)カ[ー-]ド/.test(n) ? 'paypaycard' : /paypay|ペイペイ/.test(n) ? 'paypay' : v < 0 && /(楽天|ラクテン)カ[ー-]ド/.test(n) ? 'card' : '';
+    if (other) { rec.kind = 'move'; rec[v < 0 ? 'dst' : 'src'] = other; }
+    else if (v > 0 && /給与|給料|賞与|報酬|キユウヨ|キュウヨ/.test(merchant)) rec.category = '給与・報酬';
+    records.push(rec);
+  });
+  // いちばん新しい日の、いちばん新しい行の残高(新しい順・古い順のどちらの明細でも)
+  let balance = null;
+  if (bals.length) {
+    const top = bals.reduce((m, b) => (b.date > m ? b.date : m), ''), same = bals.filter((b) => b.date === top);
+    balance = { ...(bals[0].date > bals.at(-1).date ? same[0] : same.at(-1)), account: bank };
+  }
+  return { kind: 'bank', records, balance };
+}
+
+// 前の「わたしの家計簿」から書き出した表
+const OLDCAT = { '外食・カフェ': '外食' };
+function readOld(body, col, bad) {
+  const c = { d: col('日付'), n: col('内容'), c: col('分類'), a: col('金額'), f: col('出どころ'), t: col('入り先'), m: col('メモ') };
+  const records = body.map((r, i) => {
+    const date = toDate(r[c.d]), amount = toYen(r[c.a]), cat = String(r[c.c] || '').trim();
+    if (!date || !amount) bad(i);
+    const kind = cat === '振替' ? 'move' : ['給与・報酬', 'ポイント', 'その他の収入'].includes(cat) || (!r[c.f] && r[c.t]) ? 'in' : 'out';
+    const rec = { kind, date, amount, merchant: cleanName(r[c.n]), memo: cleanName(r[c.m]), srcName: r[c.f] || '', dstName: r[c.t] || '' };
+    if (kind !== 'move' && cat && cat !== '未分類') rec.category = OLDCAT[cat] || cat;
+    return rec;
+  });
+  return { kind: 'old', records };
+}
+
+// ---- メール ----
+function decodeWords(s) {
+  return s.replace(/\?=\s+=\?/g, '?==?').replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (_, cs, enc, t) => {
+    const b = /b/i.test(enc) ? Buffer.from(t, 'base64') : qp(t.replace(/_/g, ' '));
+    return charset(b, cs);
+  });
+}
+function qp(s) {
+  const t = s.replace(/=\r?\n/g, '');
+  const out = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(t.slice(i + 1, i + 3))) { out.push(parseInt(t.slice(i + 1, i + 3), 16)); i += 2; }
+    else out.push(...Buffer.from(t[i], 'latin1'));
+  }
+  return Buffer.from(out);
+}
+function charset(buf, cs) { try { return new TextDecoder(cs || 'utf-8').decode(buf); } catch { return new TextDecoder().decode(buf); } }
+
+function parsePart(raw) {
+  const m = raw.match(/\r?\n\r?\n/);
+  if (!m) throw new FormatError('メールの形が読めないよ');
+  const headers = {};
+  for (const line of raw.slice(0, m.index).replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/)) {
+    const i = line.indexOf(':');
+    if (i > 0) headers[line.slice(0, i).toLowerCase()] ??= line.slice(i + 1).trim();
+  }
+  return { headers, body: raw.slice(m.index + m[0].length) };
+}
+function textOf({ headers, body }, depth = 0) {
+  const type = headers['content-type'] || 'text/plain';
+  const b = type.match(/boundary="?([^";]+)"?/i);
+  if (/^multipart\//i.test(type) && b && depth < 5) {
+    const parts = body.split(`--${b[1]}`).slice(1).filter((p) => !p.startsWith('--')).map((p) => parsePart(p.replace(/^\r?\n/, '')));
+    const plain = parts.find((p) => /^(text\/plain|multipart)/i.test(p.headers['content-type'] || 'text/plain'));
+    return textOf(plain || parts[0], depth + 1);
+  }
+  const enc = (headers['content-transfer-encoding'] || '').toLowerCase();
+  const buf = enc === 'base64' ? Buffer.from(body, 'base64') : enc === 'quoted-printable' ? qp(body) : Buffer.from(body, 'latin1');
+  let t = charset(buf, type.match(/charset="?([^";\s]+)/i)?.[1]);
+  if (/^text\/html/i.test(type)) t = t.replace(/<(br|\/p|\/tr|\/div)[^>]*>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&yen;/g, '¥').replace(/&amp;/g, '&');
+  return t;
+}
+
+function readMail(buf) {
+  const mail = parsePart(buf.toString('latin1'));
+  const from = decodeWords(mail.headers.from || '');
+  const addr = (from.match(/<([^<>]+)>\s*$/)?.[1] || from).trim().toLowerCase();
+  if (!/@(?:[a-z0-9-]+\.)*rakuten-card\.co\.jp$/.test(addr)) throw new FormatError('楽天カードからのメールじゃないから入れなかったよ');
+  const subject = decodeWords(mail.headers.subject || '');
+  if (!subject.includes('カード利用')) throw new FormatError('カード利用のお知らせじゃないメールだよ');
+  const records = []; let cur = null;
+  for (const line of textOf(mail).normalize('NFKC').split(/\r?\n/)) {
+    const m = line.match(/^\W*?ご?(利用日時?|利用先|利用金額)\s*:\s*(.+)$/u) || line.match(/(利用日時?|利用先|利用金額)\s*:\s*(.+)$/);
+    if (!m) continue;
+    if (m[1].startsWith('利用日')) { cur = { date: toDate(m[2]), amount: null, merchant: '', src: 'card' }; records.push(cur); }
+    else if (cur && m[1] === '利用先') cur.merchant = cleanName(m[2]);
+    else if (cur) cur.amount = toYen(m[2]);
+  }
+  if (!records.length || records.some((r) => !r.date || r.amount === null)) throw new FormatError('メールから日付か金額が読めなかったよ');
+  const flash = subject.includes('速報');
+  const id = mail.headers['message-id'];
+  if (id) records.forEach((r, i) => { r.externalId = `${id}|${i}`; });
+  return { kind: flash ? 'flash' : 'final', records };
+}
+
+module.exports = { readCsv, readMail, FormatError };
+};
+M['samples'] = (module) => {
+// 練習用のうそデータ。本物の人・カードの情報は入っていない。
+const { ymd } = require('./ledger');
+
+const ago = (now, n) => ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
+const SHOPS = [[0, 1280, 'スーパーれんしゅう'], [1, 680, 'セブンイレブン練習店'], [2, 3480, 'サウンドハウス'], [4, 2150, 'ドラッグれんしゅう'], [5, 1980, 'レンシユウシヨウテン']];
+
+function mail(subject, id, body) {
+  const word = (s) => `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=`;
+  return [`From: ${word('楽天カード(練習)')} <sample@mail.rakuten-card.co.jp>`, 'To: practice@example.invalid', `Subject: ${word(subject)}`,
+    `Message-ID: <${id}@example.invalid>`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
+    Buffer.from(body).toString('base64').replace(/(.{76})/g, '$1\r\n')].join('\r\n');
+}
+
+function make(kind, now = new Date()) {
+  const slash = (n) => ago(now, n).replaceAll('-', '/');
+  if (kind === 'flash') return SHOPS.map(([n, yen], i) => [`速報${i + 1}.eml`, mail('【速報版】カード利用のお知らせ(本人ご利用分)', `flash-${ago(now, n)}-${i}`,
+    `これは練習用のうそのメールです。\n\n■利用日: ${slash(n)}\n■利用金額: ${yen.toLocaleString('en-US')} 円\n■利用者: 本人\n`)]);
+  if (kind === 'final') return [['確定.eml', mail('カード利用のお知らせ(本人ご利用分)', `final-${ago(now, 0)}`,
+    'これは練習用のうそのメールです。\n\n' + SHOPS.map(([n, yen, shop]) => `■利用日: ${slash(n)}\n■利用先: ${shop}\n■利用者: 本人\n■支払方法: 1回\n■利用金額: ${yen.toLocaleString('en-US')} 円\n`).join('\n'))]];
+  if (kind === 'card') {
+    const old = [35, 48, 66, 80, 97, 125, 150].map((n, i) => [n, 9000 + i * 1700, i % 2 ? 'スーパーれんしゅう' : 'サウンドハウス']);
+    const rows = [...SHOPS, [8, 12400, 'スーパーれんしゅう'], ...old].map(([n, yen, shop]) => `"${slash(n)}","${shop}","本人","1回払い","${yen}","0","${yen}"`);
+    return [['楽天カード.csv', '\uFEFF' + ['"利用日","利用店名・商品名","利用者","支払方法","利用金額","支払手数料","支払総額"', ...rows].join('\r\n')]];
+  }
+  if (kind === 'paypay') {
+    const r = (n, out, inn, what, who, id) => `${slash(n)} 12:00:00,${out},${inn},-,-,-,-,${what},${who},PayPay残高,-,-,${id}`;
+    return [['PayPay.csv', '\uFEFF' + ['取引日,出金金額（円）,入金金額（円）,海外出金金額,通貨,変換レート（円）,利用国,取引内容,取引先,取引方法,支払い区分,利用者,取引番号',
+      r(1, '"1,150"', '-', '支払い', 'カフェれんしゅう', 'P001'), r(3, '890', '-', '支払い', 'ローソン練習店', 'P002'),
+      r(3, '-', '"5,000"', 'チャージ', '練習銀行', 'P003'), r(6, '720', '-', '支払い', '練習書店', 'P004')].join('\r\n')]];
+  }
+  if (kind === 'rakutenbank') {
+    const r = (n, v, left, what) => `${slash(n).replaceAll('/', '')},${v},${left},${what}`;
+    return [['楽天銀行.csv', ['取引日,入出金(円),取引後残高(円),入出金内容', r(20, 180000, 260000, '給与 レンシユウカイシヤ'), r(15, -30000, 230000, 'ATM出金'), r(10, -9500, 220500, '練習電力'),
+      r(3, -5000, 215500, 'PayPayチャージ'), r(2, -26500, 189000, '楽天カードサービス')].join('\r\n')]];
+  }
+  if (kind === 'yucho') return [['ゆうちょ.csv', ['お客さま口座情報', '取引日,入出金明細ＩＤ,受入金額（円）,払出金額（円）,詳細１,詳細２,現在（貸付）高',
+    `${slash(12).replaceAll('/', '')},1,,"3,200",払込み,練習水道,"46,800"`, `${slash(6).replaceAll('/', '')},2,"10,000",,振込,レンシユウ,"56,800"`].join('\r\n')]];
+  return null;
+}
+module.exports = { make };
+};
+M['vault'] = (module) => {
+// 家計簿のデータを、合言葉から作った鍵で暗号化してしまっておく(PBKDF2-SHA256 → AES-256-GCM)。
+// 合言葉と鍵はどこにも保存しない。忘れたら開けない。
+const ITER = 600000;
+const b64 = (u) => { let s = ''; for (const c of new Uint8Array(u)) s += String.fromCharCode(c); return btoa(s); };
+const un64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+class VaultError extends Error {}
+
+function checkBox(b) {
+  if (b?.app !== 'kakeibo' || b.v !== 1 || !Number.isInteger(b.iter) || b.iter < 100000 || b.iter > 5000000 || ![b.salt, b.iv, b.data].every((x) => typeof x === 'string')) throw new VaultError('家計簿のバックアップじゃないみたい');
+  return b;
+}
+async function derive(pass, salt, iter) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFKC')), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, k, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+class Vault {
+  constructor(store) { this.store = store; } // store: { get(), set(v), del() }
+  async exists() { return Boolean(await this.store.get()); }
+  async create(pass, data) {
+    if ([...pass].length < 8) throw new VaultError('合言葉は8文字以上にしてね');
+    if (await this.exists()) throw new VaultError('もう家計簿があるよ');
+    this.salt = rand(16); this.iter = ITER; this.key = await derive(pass, this.salt, ITER);
+    await this.save(data);
+  }
+  async open(pass, box) {
+    const key = await derive(pass, un64(box.salt), box.iter);
+    let raw;
+    try { raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(box.iv) }, key, un64(box.data)); }
+    catch { throw new VaultError('合言葉がちがうみたい'); }
+    Object.assign(this, { key, salt: un64(box.salt), iter: box.iter });
+    return JSON.parse(new TextDecoder().decode(raw));
+  }
+  async unlock(pass) { return this.open(pass, checkBox(await this.store.get())); }
+  async save(data) {
+    const iv = rand(12); // 保存のたびに新しくする
+    const enc = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, new TextEncoder().encode(JSON.stringify(data)));
+    await this.store.set({ app: 'kakeibo', v: 1, iter: this.iter, salt: b64(this.salt), iv: b64(iv), data: b64(enc) });
+  }
+  async backup() { return JSON.stringify(await this.store.get()); } // 暗号化されたまま
+  async restore(text, pass) {
+    let box; try { box = JSON.parse(text); } catch { throw new VaultError('家計簿のバックアップじゃないみたい'); }
+    const data = await this.open(pass, checkBox(box)); // 開けると確かめてから入れかえる
+    await this.store.set(box);
+    return data;
+  }
+  async erase() { await this.store.del(); this.key = null; }
+}
+
+// ブラウザの中の保存場所
+function idbStore(name) {
+  const run = (mode, fn) => new Promise((ok, ng) => {
+    const o = indexedDB.open(name, 1);
+    o.onupgradeneeded = () => o.result.createObjectStore('kv');
+    o.onerror = () => ng(o.error);
+    o.onsuccess = () => {
+      const t = o.result.transaction('kv', mode), r = fn(t.objectStore('kv'));
+      t.oncomplete = () => { o.result.close(); ok(r.result); };
+      t.onabort = t.onerror = () => { o.result.close(); ng(t.error); };
+    };
+  });
+  return { get: () => run('readonly', (s) => s.get('box')), set: (v) => run('readwrite', (s) => s.put(v, 'box')), del: () => run('readwrite', (s) => s.delete('box')) };
+}
+module.exports = { Vault, VaultError, idbStore };
+};
+M['mail'] = (module) => {
+// カードのメールを読む。Gmailとはこのアプリが直接やりとりして、あいだに別のサーバーは入らない。
+// 使う許可は「読むだけ」(gmail.readonly)。メールの本文は保存せず、日付・店名・金額だけ家計簿に入れる。
+const { readMail, FormatError } = require('./importers');
+const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+class LoginError extends Error {}
+
+function gmailBox(token, fetch_ = fetch) {
+  const call = async (path) => {
+    let r;
+    try { r = await fetch_(API + path, { headers: { Authorization: `Bearer ${token}` } }); } catch { throw new Error('ネットにつながらなくて、メールを読めなかったよ'); }
+    if (r.status === 401) throw new LoginError('Gmailにつなぎ直してね');
+    if (!r.ok) throw new Error(`Gmailを読めなかったよ(${r.status})`);
+    return r.json();
+  };
+  return {
+    async list() {
+      const ids = []; let page = '';
+      do {
+        const r = await call(`/messages?${new URLSearchParams({ q: '{from:rakuten-card.co.jp from:mail.rakuten-card.co.jp} newer_than:120d', maxResults: '500', ...(page && { pageToken: page }) })}`);
+        ids.push(...(r.messages || []).map((m) => m.id)); page = r.nextPageToken;
+      } while (page);
+      return ids;
+    },
+    async get(id) { const r = await call(`/messages/${encodeURIComponent(id)}?format=raw`); return { at: Number(r.internalDate), raw: Buffer.from(r.raw, 'base64') }; },
+  };
+}
+
+// まだ読んでいないメールを集める。done(id)=読みずみか
+async function collect(box, done) {
+  const ids = (await box.list()).filter((id) => !done(id)), got = [];
+  for (let i = 0; i < ids.length; i += 5) got.push(...await Promise.all(ids.slice(i, i + 5).map(async (id) => ({ id, ...await box.get(id) }))));
+  return got.sort((a, b) => a.at - b.at);
+}
+// 集めたメールを家計簿に入れる。読めなかった利用メールは「読みずみ」にしないで、次にもう一度ためす
+function apply(ledger, mails) {
+  const out = { added: 0, merged: 0, skipped: 0, unread: 0 };
+  return ledger.transaction(() => {
+    for (const m of mails) {
+      if (ledger.mails.has(m.id)) continue;
+      try { const r = ledger.importRecords(readMail(m.raw)); for (const k of ['added', 'merged', 'skipped']) out[k] += r[k]; }
+      catch (e) {
+        if (!(e instanceof FormatError)) throw e;
+        if (!/じゃない/.test(e.message)) { out.unread++; continue; } // 利用のお知らせ以外は、とばして読みずみにする
+      }
+      ledger.mails.add(m.id);
+    }
+    return out;
+  });
+}
+
+// ---- Googleの許可画面 ----
+function loginUrl({ clientId, redirect, state, silent, hint }) {
+  return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: clientId, redirect_uri: redirect, response_type: 'token', scope: SCOPE, state, ...(silent && { prompt: 'none' }), ...(hint && { login_hint: hint }) })}`;
+}
+function readReturn(hash, state) { // もどってきたときの #access_token=...
+  const p = new URLSearchParams(hash.replace(/^#/, ''));
+  if (!p.has('access_token') && !p.has('error')) return null;
+  if (!state || p.get('state') !== state) return { error: 'state' }; // 自分が始めたログインじゃない
+  if (p.has('error')) return { error: p.get('error') };
+  if (!(p.get('scope') || '').split(' ').includes(SCOPE)) return { error: 'scope' };
+  return { token: p.get('access_token') };
+}
+module.exports = { gmailBox, collect, apply, loginUrl, readReturn, LoginError };
+};
+M['main'] = (module) => {
+// 画面(ui.js)と家計簿の本体をつなぐ。サーバーは使わず、全部この端末の中で動く。
+const { Ledger, InputError, ymd } = require('./ledger');
+const { readCsv, FormatError } = require('./importers');
+const { Vault, VaultError, idbStore } = require('./vault');
+const mail = require('./mail');
+const samples = require('./samples');
+
+const CLIENT_ID = window.KAKEIBO_CLIENT_ID || '';
+const practice = !CLIENT_ID; // Gmailの番号が入るまでは練習モード
+const vault = new Vault(idbStore(practice ? 'kakeibo-practice' : 'kakeibo'));
+const HERE = location.origin + location.pathname;
+let ledger = null, token = '', log = [], fake = [], syncing = null, status = '';
+const say = (ok, text) => { log = [{ at: new Date().toLocaleTimeString('ja-JP'), ok, text }, ...log].slice(0, 20); };
+
+// 変えるときは1つずつ順番に。保存に失敗したら変える前に戻す
+let queue = Promise.resolve();
+function change(fn) {
+  const job = queue.then(async () => {
+    const before = ledger.dump();
+    try { const r = fn(); await vault.save(ledger.dump()); return r; } catch (e) { ledger.load(before); throw e; }
+  });
+  queue = job.catch(() => {});
+  return job;
+}
+
+function sync() { return (syncing ||= doSync().finally(() => { syncing = null; })); }
+async function doSync() {
+  const box = practice ? { list: async () => fake.map((m) => m.id), get: async (id) => fake.find((m) => m.id === id) } : token && mail.gmailBox(token);
+  if (!box) { status = 'Gmailにつながってないよ'; return; }
+  try {
+    const got = await mail.collect(box, (id) => ledger.mails.has(id));
+    const r = got.length ? await change(() => mail.apply(ledger, got)) : { added: 0, merged: 0, unread: 0 };
+    if (r.added || r.merged) say(true, `メール: 新しく${r.added}件、まとめた${r.merged}件`);
+    if (r.unread) say(false, `読めないカードのメールが${r.unread}通あるよ`);
+    status = `${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}にメールを確認したよ${r.unread ? `(読めないのが${r.unread}通)` : ''}`;
+  } catch (e) {
+    if (e instanceof mail.LoginError) token = '';
+    status = e.message; say(false, e.message);
+  }
+}
+
+const L = (name) => (b) => change(() => ledger[name](b));
+const actions = {
+  '/api/add': L('addManual'), '/api/update': L('update'), '/api/category': L('setCategory'), '/api/delete': L('remove'), '/api/same': L('resolveSame'),
+  '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
+  '/api/account/save': L('saveAccount'), '/api/account/delete': L('deleteAccount'), '/api/rec/save': L('saveRec'), '/api/rec/delete': L('deleteRec'),
+  '/api/upload': async ({ name, bytes }) => {
+    if (bytes.length > 10 * 1024 * 1024) throw new InputError('ファイルが大きすぎるよ');
+    try {
+      const r = await change(() => ledger.importRecords(readCsv(Buffer.from(bytes))));
+      const message = `${name}: 新しく${r.added}件、まとめた${r.merged}件、もう入ってた${r.skipped}件`;
+      say(true, message); return { message };
+    } catch (e) { if (e instanceof FormatError) say(false, `${name}: ${e.message}`); throw e; }
+  },
+  '/api/practice': async ({ kind }) => {
+    if (!practice) throw new InputError('練習モードだけで使えるよ');
+    for (const [n, c] of samples.make(kind)) {
+      if (/\.csv$/.test(n)) await actions['/api/upload']({ name: n, bytes: Buffer.from(c) });
+      else if (!fake.some((m) => m.id === `練習-${n}`)) fake.push({ id: `練習-${n}`, at: Date.now() + fake.length, raw: Buffer.from(c) }); // うその受信箱に届く
+    }
+    await sync();
+  },
+  '/api/reset': async () => { if (!practice) throw new InputError('練習モードだけで使えるよ'); fake = []; log = []; await change(() => ledger.load(new Ledger().dump())); },
+  '/api/sync': sync,
+};
+const nice = (e) => (e instanceof InputError || e instanceof FormatError || e instanceof VaultError ? e : (console.error(e), new Error('うまくいかなかったよ')));
+
+window.kakeibo = {
+  practice,
+  async api(path, data) {
+    try {
+      if (data) return (await actions[path](data)) ?? {};
+      const url = new URL(path, HERE), p = Object.fromEntries(url.searchParams);
+      if (url.pathname === '/api/search') return ledger.search(p);
+      return { ...ledger.summary(p.month || ymd(new Date()).slice(0, 7)), log, mail: { status, connected: practice || Boolean(token) } };
+    } catch (e) { throw nice(e); }
+  },
+  exists: () => vault.exists(),
+  // 合言葉で開く / 新しく作る / バックアップから戻す
+  async open(how, pass, text) {
+    try {
+      if (how === 'create') { const l = new Ledger(); await vault.create(pass, l.dump()); ledger = l; }
+      else ledger = new Ledger(how === 'restore' ? await vault.restore(text, pass) : await vault.unlock(pass));
+      navigator.storage?.persist?.().catch(() => {});
+      await change(() => ledger.runDue());
+    } catch (e) { ledger = null; throw nice(e); }
+  },
+  isOpen: () => Boolean(ledger),
+  due: () => change(() => ledger.runDue()),
+  backup: () => queue.then(() => vault.backup()),
+  erase: () => vault.erase(),
+  login(silent = false) {
+    const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem('kakeibo-login', JSON.stringify({ state, silent, at: Date.now() }));
+    location.assign(mail.loginUrl({ clientId: CLIENT_ID, redirect: HERE, state, silent }));
+  },
+  // 開いた直後に1回。Googleから戻ってきたところなら鍵を受け取り、そうでなければだまってつなぎに行く
+  async start() {
+    if (practice) return;
+    let saved = null; try { saved = JSON.parse(localStorage.getItem('kakeibo-login')); } catch { /* こわれていたら無視 */ }
+    const back = mail.readReturn(location.hash, saved && Date.now() - saved.at < 600000 ? saved.state : '');
+    if (back) {
+      history.replaceState(null, '', HERE); localStorage.removeItem('kakeibo-login');
+      if (back.token) { token = back.token; localStorage.setItem('kakeibo-linked', '1'); } else status = 'Gmailにつなげなかったよ。「つなぐ」を押してね';
+      return;
+    }
+    if (!localStorage.getItem('kakeibo-linked') || (saved?.silent && Date.now() - saved.at < 60000)) return; // くり返し行ったり来たりしない
+    try { const r = await fetch(`ping.txt?${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(2500) }); if (!r.ok) return; } catch { status = '今はネットにつながってないよ'; return; }
+    this.login(true); await new Promise(() => {}); // 画面が切りかわるのを待つ
+  },
+};
+};
+require('./main');
+})();
+(() => {
+const $ = (id) => document.getElementById(id);
+const yen = (n) => `${n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('ja-JP')}円`;
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const toInt = (s) => { const t = String(s).normalize('NFKC').replace(/[,\s円¥]/g, ''); return /^-?\d+$/.test(t) ? Number(t) : NaN; };
+const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
+let month = '', D = null, view = 'home', last = '';
+
+// ---- 通信 ----
+function fail(e) { $('error').textContent = e.message; $('error').hidden = false; }
+const K = window.kakeibo, api = (path, data) => K.api(path, data);
+async function act(path, data) {
+  $('error').hidden = true;
+  try { const v = await api(path, data); await load(true); return v; } catch (e) { fail(e); return null; }
+}
+const query = () => new URLSearchParams({ month, q: $('q').value, category: $('fc').value });
+async function load(force) {
+  if (!K.isOpen()) return;
+  // 選んでる最中や入力画面を開いてる間は、画面を勝手に変えない
+  if (!force && ($('dlg').open || document.activeElement?.tagName === 'SELECT')) return;
+  try {
+    const d = await api(`/api/summary${month ? `?month=${month}` : ''}`);
+    const first = !D; D = d; month = d.month;
+    const list = view === 'list' ? await api(`/api/search?${query()}`) : null;
+    const s = JSON.stringify([d, list, view]);
+    if (!force && s === last) return;
+    last = s; if (first) $('date').value = d.today;
+    draw(); if (list) drawList(list);
+  } catch (e) { fail(e); }
+}
+
+// ---- 表示 ----
+const options = (list, value) => list.map(([v, n]) => el('option', { value: v, textContent: n, selected: v === value }));
+const accOpts = (value, blank = '選ばない') => options([['', blank], ...D.accounts.map((a) => [a.id, a.name])], value);
+const accName = (id) => D.accounts.find((a) => a.id === id)?.name || '';
+const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts); sel.value = v; if (sel.selectedIndex < 0) sel.selectedIndex = 0; };
+const none = (t) => el('p', { className: 'note', textContent: t });
+function bars(box, rows, click) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  box.replaceChildren(...(rows.length ? rows.map((r) => {
+    const i = el('i'); i.style.width = `${Math.max(0, r.value) / max * 100}%`;
+    return el(click ? 'button' : 'div', { className: 'bar', title: `${r.name}: ${yen(r.value)}`, onclick: click ? () => click(r.name) : null }, el('span', { textContent: r.name }), el('div', {}, i), el('span', { textContent: yen(r.value) }));
+  }) : [none('まだ何も入ってないよ。')]));
+}
+const line = (name, sub, value, onclick, cls = '') => el(onclick ? 'button' : 'div', { className: `line ${cls}`, onclick }, el('span', { textContent: name }, ...(sub ? [el('small', { textContent: sub })] : [])), el('b', { textContent: value }));
+
+function draw() {
+  const { food, settings: st, today } = D, now = month === today.slice(0, 7), over = food.remaining < 0;
+  $('month').textContent = `${month.slice(0, 4)}年${Number(month.slice(5))}月`;
+  $('next').disabled = month >= today.slice(0, 7);
+  $('heroLabel').textContent = over ? '食費、予算をこえてるよ' : now ? '今月の食費、あと' : 'この月の食費の残り';
+  $('remaining').textContent = over ? `${yen(-food.remaining)}オーバー` : yen(food.remaining);
+  $('remaining').classList.toggle('over', over);
+  $('heroSub').textContent = `${yen(food.spent)}使った / 予算${yen(st.foodBudget)}${now && !over ? `。残り${food.daysLeft}日だから、1日${yen(food.perDay)}まで` : ''}`;
+  const pct = st.foodBudget ? Math.min(100, Math.max(0, food.spent / st.foodBudget * 100)) : 100;
+  $('meterFill').style.width = `${pct}%`; $('meter').setAttribute('aria-label', `予算の${Math.round(pct)}%を使用`);
+  $('unsorted').textContent = D.unsorted > 0 ? `まだ分けてない分が${yen(D.unsorted)}あるよ。全部食費だったら残りは${yen(food.remaining - D.unsorted)}。` : '';
+  for (const v of ['home', 'list', 'set']) $(`v-${v}`).hidden = v !== view;
+  document.querySelectorAll('[data-view]').forEach((b) => (b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+
+  const diff = D.total - D.previous;
+  $('trio').replaceChildren(...[['使ったお金', yen(D.total)], ['収入', yen(D.incomeTotal)], ['収支', `${D.net > 0 ? '+' : ''}${yen(D.net)}`],
+    ...(D.previous ? [[now ? '先月の同じ日までとくらべて' : '前の月とくらべて', `${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
+  bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => { $('q').value = ''; go('list', n); });
+  bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total })));
+  $('accs').replaceChildren(D.assets === null ? none('口座を押して今の残高を入れると、そのあとの入出金を足し引きして出すよ。') : line('合計', '', yen(D.assets), null, 'sum'),
+    ...D.accounts.map((a) => line(a.name, a.balance === null ? '' : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))));
+
+  keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.map((a) => [a.id, a.name])]));
+  keep($('fc'), options([['', 'すべて'], ...D.categories.map((c) => [c, c]), ['@in', '収入'], ['@move', '振替']]));
+  $('sameBox').hidden = !D.same.length;
+  $('same').replaceChildren(...D.same.map((t) => el('li', {},
+    el('span', { textContent: `${yen(t.amount)}: ${md(t.date)} ${t.merchant || '(名前なし)'} と ${md(t.maybeSame.date)} ${t.maybeSame.merchant || '(名前なし)'}` }),
+    el('button', { textContent: '同じもの', onclick: () => act('/api/same', { id: t.id, same: true }) }), el('button', { textContent: '別のもの', onclick: () => act('/api/same', { id: t.id, same: false }) }))));
+
+  if (!$('settings').contains(document.activeElement)) { $('budget').value = st.foodBudget.toLocaleString('ja-JP'); $('eatOut').checked = st.includeEatingOut; }
+  $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${r.category}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('まだないよ。')]));
+  $('catset').replaceChildren(...D.categories.map((c) => (D.locked.includes(c) ? el('button', { textContent: c, disabled: true, title: '計算で使うから変えられないよ' }) : el('button', { textContent: c, onclick: () => catForm(c) }))));
+  $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${r.category}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
+  $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
+}
+function drawList({ count, items }) {
+  const all = Boolean($('q').value.trim());
+  $('count').textContent = `${all ? '全部の月から' : ''}${count}件${count > items.length ? `(新しい${items.length}件を表示)` : ''}`;
+  $('empty').hidden = count > 0;
+  $('items').replaceChildren(...items.map((t) => {
+    const cat = el('td');
+    if (t.kind === 'out') {
+      const sel = el('select', { ariaLabel: '分類' }, ...options(D.categories.map((c) => [c, c]), t.category));
+      sel.onchange = () => { sel.blur(); act('/api/category', { id: t.id, category: sel.value }); };
+      cat.append(sel);
+      if (t.category === '未分類') cat.append(' ', el('button', { textContent: '食費にする', onclick: () => act('/api/category', { id: t.id, category: '食費' }) }));
+    } else cat.textContent = t.kind === 'in' ? t.category : '振替';
+    const where = t.kind === 'move' ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
+    return el('tr', {}, el('td', { textContent: all ? t.date.replaceAll('-', '/') : md(t.date) }), el('td', { textContent: t.merchant || (t.status === '速報' ? '(お店の名前待ち)' : '—') }, ...(t.memo ? [el('div', { className: 'note', textContent: t.memo })] : [])), cat,
+      el('td', { className: 'num', textContent: `${t.kind === 'in' ? '+' : ''}${yen(t.amount)}` }), el('td', { className: 'note', textContent: where }), el('td', { className: 'note', textContent: t.status }), el('td', {}, el('button', { textContent: '直す', onclick: () => txForm(t) })));
+  }));
+}
+
+// ---- 入力画面 ----
+const dlg = $('dlg'), form = $('form');
+const field = (label, input) => el('label', {}, label, input);
+const input = (value = '', props = {}) => el('input', { value, autocomplete: 'off', ...props });
+const amountInput = (v) => input(v === null || v === undefined ? '' : v.toLocaleString('ja-JP'), { inputMode: 'numeric', className: 'amt' });
+function openForm(title, fields, save, remove) {
+  const err = el('p', { className: 'bad', role: 'alert' });
+  const send = async (path, data) => { try { await api(path, data); dlg.close(); $('error').hidden = true; await load(true); } catch (e) { err.textContent = e.message; } };
+  form.replaceChildren(el('h2', { id: 'dt', textContent: title }), ...fields, err, el('div', { className: 'foot' },
+    ...(remove ? [el('button', { type: 'button', className: 'del', textContent: '消す', onclick: () => confirm(remove.ask) && send(remove.path, remove.data) })] : []),
+    el('button', { type: 'button', textContent: 'やめる', onclick: () => dlg.close() }), el('button', { className: 'pri', textContent: '保存' })));
+  form.onsubmit = (e) => { e.preventDefault(); send(...save()); };
+  dlg.showModal();
+}
+const num = (i) => { const n = toInt(i.value); return Number.isNaN(n) ? null : n; };
+
+function txForm(t) {
+  let kind = t?.kind || 'out';
+  const amount = amountInput(t?.amount), name = input(t?.merchant), memo = input(t?.memo), cat = el('select'), src = el('select', {}, ...accOpts(t?.src)), dst = el('select', {}, ...accOpts(t?.dst));
+  const date = input(t?.date || (month === D.today.slice(0, 7) ? D.today : `${month}-01`), { type: 'date' });
+  const [fc, fs, fd] = [field('分類', cat), field('出どころの口座', src), field('入り先の口座', dst)];
+  const seg = [['out', '支出'], ['in', '収入'], ['move', '振替']].map(([k, n]) => el('button', { type: 'button', textContent: n, onclick: () => pick(k) }));
+  const pick = (k) => {
+    kind = k; seg.forEach((b, i) => { b.ariaPressed = String(['out', 'in', 'move'][i] === k); });
+    fc.hidden = k === 'move'; fs.hidden = k === 'in'; fd.hidden = k === 'out';
+    cat.replaceChildren(...options((k === 'in' ? D.income : D.categories).map((c) => [c, c]), t?.kind === k ? t.category : k === 'in' ? 'その他の収入' : '食費'));
+  };
+  pick(kind);
+  openForm(t ? '記録を直す' : '入力する', [el('div', { className: 'seg' }, ...seg), field('金額(円)', amount), field('お店・内容', name), fc, fs, fd, field('日付', date), field('メモ', memo)],
+    () => [t ? '/api/update' : '/api/add', { id: t?.id, kind, amount: num(amount), merchant: name.value, memo: memo.value, category: cat.value, src: src.value, dst: dst.value, date: date.value }],
+    t && { ask: `${md(t.date)} ${t.merchant} ${yen(t.amount)} を消す？元に戻せないよ。`, path: '/api/delete', data: { id: t.id } });
+}
+function accForm(a) {
+  const card = a?.type === 'card', name = input(a?.name), bal = amountInput(a && a.balance !== null ? (card ? -a.balance : a.balance) : null);
+  const type = el('select', {}, ...options([['bank', '銀行'], ['pay', '電子マネー'], ['card', 'クレジットカード'], ['cash', '現金']]));
+  openForm(a ? a.name : '口座を追加', [field('名前', name), ...(a ? [] : [field('種類', type)]), field(card ? 'まだ引き落とされてない金額(円)' : a ? '今の残高(円)' : '今の残高(カードは、まだ引き落とされてない金額)', bal),
+    none('ずれたら、ここに正しい金額を入れ直してね。空にすると残高を出さないよ。口座番号や暗証番号は入れないでね。')],
+  () => ['/api/account/save', { id: a?.id, name: name.value, type: type.value, balance: bal.value.trim() ? toInt(bal.value) : null }],
+  a && !a.builtin && { ask: `${a.name}を消す？記録は残るよ。`, path: '/api/account/delete', data: { id: a.id } });
+}
+function recForm(r) {
+  const name = input(r?.name, { placeholder: '家賃' }), amount = amountInput(r?.amount), cat = el('select', {}, ...options(D.categories.map((c) => [c, c]), r?.category || '家賃・住居')), src = el('select', {}, ...accOpts(r?.src));
+  const day = el('select', {}, ...options(Array.from({ length: 31 }, (_, i) => [String(i + 1), `${i + 1}日`]), String(r?.day || 27))), start = el('select', {}, ...options([['0', '今月から'], ['1', '来月から']]));
+  openForm('毎月の支払い', [field('内容', name), field('金額(円)', amount), field('分類', cat), field('支払う口座', src), field('毎月何日', day), ...(r ? [] : [field('いつから', start)]), none(`31日などがない月は月末に記録するよ。${r ? '変えた内容は、次に記録する分から使うよ。' : ''}`)],
+    () => ['/api/rec/save', { id: r?.id, name: name.value, amount: num(amount), category: cat.value, src: src.value, day: Number(day.value), nextMonth: start.value === '1' }],
+    r && { ask: `${r.name}を消す？もう記録した分は残るよ。`, path: '/api/rec/delete', data: { id: r.id } });
+}
+function catForm(c) {
+  const name = input(c);
+  openForm(c ? '分類を変える' : '分類を追加', [field('名前', name)], () => ['/api/category/save', { old: c, name: name.value }], c && { ask: `${c}を消す？この分類の記録は「未分類」になるよ。`, path: '/api/category/delete', data: { name: c } });
+}
+
+// ---- 操作 ----
+function go(v, cat = '') { view = v; $('fc').value = cat; load(true); }
+document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { $('q').value = ''; go(b.dataset.view); }; });
+async function quick(category) {
+  const amount = toInt($('amount').value);
+  if (!amount) { fail(new Error('先に金額を入れてね')); $('amount').focus(); return; }
+  if (await act('/api/add', { kind: 'out', amount, category, src: $('quickSrc').value, date: $('date').value })) { $('amount').value = ''; $('quickSrc').value = ''; $('date').value = D.today; $('amount').focus(); }
+}
+for (const c of ['食費', '外食', '日用品', 'その他']) $('quickCats').append(el('button', { type: 'button', textContent: c, onclick: () => quick(c) }));
+$('quick').onsubmit = (e) => { e.preventDefault(); quick('食費'); }; // Enterは食費
+$('settings').onsubmit = async (e) => {
+  e.preventDefault(); document.activeElement?.blur();
+  const ok = await act('/api/settings', { foodBudget: num($('budget')), includeEatingOut: $('eatOut').checked });
+  $('saved').textContent = ok ? '保存したよ' : ''; setTimeout(() => { $('saved').textContent = ''; }, 2500);
+};
+const move = (n) => { const [y, m] = month.split('-').map(Number), d = new Date(y, m - 1 + n, 1); month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; load(true); };
+$('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
+let timer; $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 200); }; $('fc').onchange = () => load(true);
+$('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('addRec').onclick = () => recForm(); $('addCat').onclick = () => catForm();
+$('pick').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; $('file').value = ''; if (!f) return;
+  const v = await act('/api/upload', { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+  $('uploaded').textContent = v ? v.message : ''; if (!v) load(true);
+};
+document.querySelectorAll('[data-practice]').forEach((b) => { b.onclick = () => act('/api/practice', { kind: b.dataset.practice }); });
+$('reset').onclick = () => confirm('練習データを全部消して、最初に戻す？') && act('/api/reset', {});
+
+// ---- メール ----
+async function sync() {
+  if (!K.isOpen()) return;
+  $('syncNow').disabled = true; $('mailText').textContent = 'メールを確認中…';
+  try { await K.api('/api/sync', {}); } catch (e) { fail(e); }
+  $('syncNow').disabled = false; await load();
+  if (D) drawMail();
+}
+function drawMail() {
+  $('mailText').textContent = D.mail.status || 'まだ確認してないよ';
+  $('link').hidden = D.mail.connected; $('syncNow').hidden = !D.mail.connected;
+}
+$('syncNow').onclick = sync; $('link').onclick = () => K.login();
+setInterval(sync, 5 * 60000); // 開いてる間は5分ごと
+
+// ---- 合言葉 ----
+let restoring = '';
+async function gate() {
+  const has = await K.exists();
+  $('gate').hidden = false; document.body.classList.add('locked');
+  const mode = restoring ? 'restore' : has ? 'unlock' : 'create';
+  $('gateText').textContent = { unlock: '合言葉を入れてね', restore: 'バックアップを作ったときの合言葉を入れてね。', create: '家計簿を開く合言葉を決めてね(8文字以上)。忘れると、くーちゃんにも開けないよ。' }[mode];
+  $('pass2box').hidden = mode !== 'create'; $('gateGo').textContent = { unlock: '開く', restore: '戻す', create: 'はじめる' }[mode];
+  $('pass').autocomplete = mode === 'create' ? 'new-password' : 'current-password';
+  $('restore').hidden = has || Boolean(restoring); $('erase').hidden = !has;
+  $('gate').onsubmit = async (e) => {
+    e.preventDefault(); const err = $('gateErr'); err.textContent = '';
+    if (mode === 'create' && $('pass').value !== $('pass2').value) { err.textContent = '2つの合言葉がちがうよ'; return; }
+    $('gateGo').disabled = true;
+    try {
+      await K.open(mode, $('pass').value, restoring);
+      $('pass').value = $('pass2').value = ''; restoring = ''; $('gate').hidden = true; document.body.classList.remove('locked');
+      await load(true); drawMail(); await sync();
+    } catch (x) { err.textContent = x.message; } finally { $('gateGo').disabled = false; }
+  };
+}
+$('restore').onclick = () => $('backupFile').click();
+$('backupFile').onchange = async () => { const f = $('backupFile').files[0]; $('backupFile').value = ''; if (f) { restoring = await f.text(); gate(); } };
+$('erase').onclick = async () => { if (confirm('この端末の家計簿を全部消す？バックアップがないと元に戻せないよ。')) { await K.erase(); gate(); } };
+$('backup').onclick = async () => {
+  const name = `家計簿バックアップ-${D.today}.json`, file = new File([await K.backup()], name, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = el('a', { href: URL.createObjectURL(file), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+$('lock').onclick = () => location.reload();
+let left = 0, day = new Date().toDateString();
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) { left = Date.now(); return; }
+  if (!K.isOpen()) return;
+  if (Date.now() - left > 5 * 60000) { location.reload(); return; } // 5分はなれたら閉じる
+  if (day !== new Date().toDateString()) { day = new Date().toDateString(); await K.due(); await load(true); }
+  sync();
+});
+
+(async () => {
+  document.querySelectorAll('.practice').forEach((e) => { e.hidden = !K.practice; });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+  // 2つの画面で同時に開くと、片方の記録が消えてしまうので1つだけにする
+  if (navigator.locks) {
+    const ok = await new Promise((r) => navigator.locks.request(`kakeibo-${K.practice}`, { ifAvailable: true }, (l) => { r(Boolean(l)); return l ? new Promise(() => {}) : null; }));
+    if (!ok) { $('gate').hidden = false; $('gate').replaceChildren(el('p', { textContent: '別の画面で家計簿を開いてるよ。そっちを閉じてから開き直してね。' })); return; }
+  }
+  await K.start(); await gate();
+})();
+})();

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>わたしの家計簿</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://gmail.googleapis.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#ffd12e"><meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="家計簿">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css"></head>
+<body class="locked">
+<form id="gate" hidden><h1>わたしの家計簿</h1><p class="practice" hidden><b>練習モード</b> うそのデータだけで試す画面だよ。</p><p id="gateText"></p>
+  <label>合言葉 <input id="pass" type="password" required></label><label id="pass2box">もう一度 <input id="pass2" type="password" autocomplete="new-password"></label>
+  <p id="gateErr" class="bad" role="alert"></p><button id="gateGo" class="pri">開く</button>
+  <button type="button" id="restore" class="quiet">バックアップから戻す</button><button type="button" id="erase" class="quiet">合言葉を忘れたから最初からやり直す</button><input id="backupFile" type="file" accept=".json" hidden></form>
+<header><div class="in">
+  <div class="bar1"><h1>わたしの家計簿</h1><nav class="mon" aria-label="月"><button id="prev" aria-label="前の月">‹</button><strong id="month"></strong><button id="next" aria-label="次の月">›</button></nav></div>
+  <p id="heroLabel"></p><p id="remaining" class="big"></p>
+  <div class="meter" id="meter" role="img"><i id="meterFill"></i></div>
+  <p id="heroSub"></p><p id="unsorted"></p>
+</div></header>
+<nav class="tabs" aria-label="画面"><div class="in"><button data-view="home">ホーム</button><button data-view="list">記録</button><button data-view="set">取込・設定</button><button id="addTx" class="pri">＋ くわしく入力</button></div></nav>
+<main class="in">
+  <section class="practice" aria-label="練習モード">
+    <p><b>練習モード</b> うそのデータだけで試す画面だよ。本物はまだ入れないでね。</p>
+    <div class="row">
+      <button data-practice="flash">① 速報メール</button><button data-practice="final">② 確定メール</button>
+      <button data-practice="paypay">③ PayPay</button><button data-practice="card">④ 楽天カード</button>
+      <button data-practice="rakutenbank">⑤ 楽天銀行</button><button data-practice="yucho">⑥ ゆうちょ</button><button id="reset" class="quiet">最初に戻す</button>
+    </div>
+  </section>
+  <div class="mail"><span id="mailText" role="status"></span><button id="syncNow">今すぐ確認</button><button id="link" class="pri" hidden>Gmailにつなぐ</button></div>
+  <p id="error" role="alert" hidden></p>
+  <section id="sameBox" hidden><h2>これ同じ？</h2><ul id="same"></ul></section>
+
+  <div id="v-home" class="grid">
+    <section><h2>サッと入力</h2>
+      <form id="quick"><label>金額 <input id="amount" inputmode="numeric" autocomplete="off" placeholder="1,280"></label>
+        <div class="row" id="quickCats"></div>
+        <div class="row small"><label>日付 <input id="date" type="date"></label><label>払い方 <select id="quickSrc"></select></label></div></form></section>
+    <section><h2>この月</h2><dl id="trio"></dl></section>
+    <section><h2>分類ごと</h2><div id="cats"></div></section>
+    <section><div class="hd"><h2>口座の残高</h2><button id="addAcc">口座を追加</button></div><div id="accs"></div></section>
+    <section class="wide"><h2>6か月の支出</h2><div id="months"></div></section>
+  </div>
+
+  <div id="v-list" hidden><section>
+    <div class="row"><input id="q" type="search" placeholder="お店・メモで探す" aria-label="お店・メモで探す"><select id="fc" aria-label="分類でしぼる"></select><span id="count" class="note"></span></div>
+    <div class="scroll"><table><thead><tr><th>日付</th><th>内容</th><th>分類</th><th class="num">金額</th><th>口座</th><th>状態</th><th></th></tr></thead><tbody id="items"></tbody></table></div>
+    <p id="empty" class="note">当てはまる記録はないよ。</p></section></div>
+
+  <div id="v-set" class="grid" hidden>
+    <section><h2>CSVを読み込む</h2><p class="note">楽天カード、PayPay、楽天銀行、ゆうちょ銀行を自動で見分けるよ。PayPayはメールじゃなくて、このCSVで入れてね。</p>
+      <input id="file" type="file" accept=".csv" hidden><div class="row"><button id="pick" class="pri">CSVを選ぶ</button><span id="uploaded" role="status"></span></div><h3>読み込みの記録</h3><ul id="log"></ul></section>
+    <section><h2>予算</h2><form id="settings"><label>食費の予算(1か月) <input id="budget" inputmode="numeric" autocomplete="off"></label>
+      <label><input id="eatOut" type="checkbox"> 外食も食費に入れる</label><div class="row"><button class="pri">保存</button><span id="saved" role="status"></span></div></form></section>
+    <section><div class="hd"><h2>毎月の支払い</h2><button id="addRec">追加</button></div><p class="note">家賃やサブスクを入れておくと、支払日に勝手に記録するよ。</p><div id="recs"></div></section>
+    <section><div class="hd"><h2>分類</h2><button id="addCat">追加</button></div><div id="catset" class="chips"></div></section>
+    <section><h2>バックアップ</h2><p class="note">家計簿はこの端末の中だけにあるよ。なくしたときのために、たまに書き出してね。合言葉がないと開けない形で出るよ。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">今すぐ閉じる</button></div></section>
+    <section class="wide"><h2>覚えたお店</h2><div id="rules"></div></section>
+  </div>
+</main>
+<dialog id="dlg" aria-labelledby="dt"><form id="form" novalidate></form></dialog>
+<script src="config.js"></script><script src="app.js"></script>
+</body></html>
