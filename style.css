@@ -24,3 +24,4 @@ dialog{color:var(--ink);background:var(--bg);border:1px solid var(--line);border
 .locked>:not(#gate){display:none!important}#gate{max-width:420px;margin:8vh auto;padding:20px;display:grid;gap:12px}#gate h1{font-size:24px}#gate label{display:grid;gap:3px;font-weight:700}
 .mail{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--sub);font-size:14px}.mail button{white-space:nowrap}.mail .pri{color:var(--btnt)}
 header{padding-top:max(12px,env(safe-area-inset-top))}
+.gain{display:grid;grid-template-columns:auto 1fr;gap:8px}.gain[hidden]{display:none}

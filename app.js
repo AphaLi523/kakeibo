@@ -77,7 +77,7 @@ const C = require('./classify');
 
 const EV = { manual: 1, flash: 2, final: 4, cardcsv: 8, paypay: 16, bank: 32, rec: 64, old: 128 }; // どこから来た記録か
 const STATEMENT = EV.cardcsv | EV.paypay | EV.bank;
-const ACCOUNTS = [['card', '楽天カード', 'card'], ['paypay', 'PayPay残高', 'pay'], ['paypaycard', 'PayPayカード', 'card'], ['rakuten', '楽天銀行', 'bank'], ['yucho', 'ゆうちょ銀行', 'bank'], ['cash', '現金', 'cash']];
+const ACCOUNTS = [['card', '楽天カード', 'card'], ['paypay', 'PayPay残高', 'pay'], ['paypaycard', 'PayPayカード', 'card'], ['rakuten', '楽天銀行', 'bank'], ['yucho', 'ゆうちょ銀行', 'bank'], ['rakutensec', '楽天証券', 'invest'], ['cash', '現金', 'cash']];
 
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -105,6 +105,11 @@ class Ledger {
   constructor(data) { this.load(data || blank()); }
   load(data) {
     must(data?.version === 1, 'このデータの形は読めないよ。アプリを新しくしてね');
+    // 前の版で作った家計簿には楽天証券の口座がないので足す
+    if (!data.accounts.some((a) => a.id === 'rakutensec')) {
+      const i = data.accounts.findIndex((a) => a.id === 'cash');
+      data.accounts.splice(i < 0 ? data.accounts.length : i, 0, { id: 'rakutensec', name: data.accounts.some((a) => a.name === '楽天証券') ? '楽天証券(CSV)' : '楽天証券', type: 'invest', an_amount: null, an_date: null, an_id: null });
+    }
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
   }
   dump() { return structuredClone({ ...this.d, seen: [...this.seen], mails: [...this.mails] }); }
@@ -143,21 +148,24 @@ class Ledger {
   forget({ merchant }) { this.d.rules = this.d.rules.filter((r) => r.merchant !== merchant); }
 
   // balance: null=残高を使わない / 数字=今の残高(カードは、これから引き落とされる金額)
-  saveAccount({ id, name, type, balance }, now = new Date()) {
+  // gain: 証券だけ。今のプラスマイナス(評価損益)。null=わからない
+  saveAccount({ id, name, type, balance, gain = null }, now = new Date()) {
     const n = text(name, 30), accs = this.d.accounts;
     must(n, '口座の名前を入れてね');
     must(balance === null || money(balance), '残高を数字で入れてね');
     const cur = id ? accs.find((a) => a.id === id) : null;
     must(!id || cur, 'その口座は見つからないよ');
     const ty = cur ? cur.type : type;
-    must(['bank', 'pay', 'card', 'cash'].includes(ty), '口座の種類を選んでね');
+    must(gain === null || money(gain), 'プラスマイナスを数字で入れてね');
+    must(['bank', 'pay', 'card', 'cash', 'invest'].includes(ty), '口座の種類を選んでね');
     must(!accs.some((a) => a.name === n && a.id !== id), '同じ名前の口座があるよ');
     const a = cur || { id: `a${Date.now().toString(36)}`, type: ty, an_amount: null, an_date: null, an_id: null };
     a.name = n;
     if (!cur) accs.push(a);
     const v = balance === null ? null : ty === 'card' ? -balance : balance;
+    if (ty === 'invest') a.gain = v === null ? null : gain;
     if (v === null) Object.assign(a, { an_amount: null, an_date: null, an_id: null });
-    else if (v !== this.balance(a, ymd(now))) Object.assign(a, { an_amount: v, an_date: ymd(now), an_id: this.d.nextTx - 1 });
+    else if (ty === 'invest' || v !== this.balance(a, ymd(now))) Object.assign(a, { an_amount: v, an_date: ymd(now), an_id: this.d.nextTx - 1 });
   }
   deleteAccount({ id }) {
     must(!ACCOUNTS.some((a) => a[0] === id), '最初からある口座は消せないよ');
@@ -219,7 +227,8 @@ class Ledger {
       }
       if (balance) {
         const a = accs.find((x) => x.id === balance.account);
-        if (a && (a.an_date === null || balance.date >= a.an_date)) Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER });
+        if (a && (a.an_date === null || balance.date >= a.an_date)) Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER, ...('gain' in balance && { gain: balance.gain }) });
+        else out.stale = true; // もっと新しい残高が入っている
       }
       return out;
     });
@@ -330,7 +339,7 @@ class Ledger {
     const daysLeft = current ? new Date(y, m, 0).getDate() - now.getDate() + 1 : 0;
     const back = (i) => ymd(new Date(y, m - 1 - i, 1)).slice(0, 7);
     const out = sum('out', month), income = sum('in', month);
-    const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, balance: this.balance(a, today), builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
+    const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: a.gain ?? null, balance: this.balance(a, today), builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
     const known = accounts.filter((a) => a.balance !== null);
     return {
       month, today, settings: s, categories: this.categories(), locked: C.LOCKED, income: C.INCOME,
@@ -349,7 +358,7 @@ module.exports = { Ledger, InputError, validDate, ymd };
 };
 M['importers'] = (module) => {
 // CSVとメールから「日付・店名・金額」だけを取り出す。ほかの列はここで捨てる。
-const { validDate } = require('./ledger');
+const { validDate, ymd } = require('./ledger');
 
 class FormatError extends Error {}
 
@@ -396,7 +405,7 @@ const cleanName = (s) => String(s || '').normalize('NFKC').replace(/(?:\d[ \-]?)
 // 銀行の「内容」には相手の口座番号が入ることがあるので、6けた以上の数字も消す
 const bankName = (s) => cleanName(s).replace(/\d{6,}/g, '').replace(/\s+/g, ' ').trim();
 
-function readCsv(buf) {
+function readCsv(buf, name = '', now = new Date()) {
   const rows = parseCsv(decode(buf).replace(/^\uFEFF/, ''));
   const clean = (r) => r.map((x) => x.normalize('NFKC').replace(/\s/g, ''));
   const KINDS = [
@@ -404,6 +413,7 @@ function readCsv(buf) {
     ['paypay', ['取引日', '取引内容', '取引先', '出金金額', '入金金額'], readPayPay],
     ['yucho', ['取引日', '受入金額', '払出金額'], readBank],
     ['rakuten', ['取引日', '入出金(円)'], readBank],
+    ['invest', ['種別', '時価評価額[円]', '評価損益[円]'], readInvest],
     ['cardcsv', ['利用日', '利用店名', '利用金額'], readCard],
   ];
   for (let h = 0; h < Math.min(rows.length, 30); h++) {
@@ -412,9 +422,10 @@ function readCsv(buf) {
     const k = KINDS.find(([, need]) => need.every((n) => col(n) >= 0));
     if (!k) continue;
     const bad = (i) => { throw new FormatError(`${h + i + 2}行目の日付か金額が読めなかったよ`); };
-    return k[2](rows.slice(h + 1), col, bad, k[0]);
+    return k[2](rows.slice(h + 1), col, bad, k[0], { above: rows.slice(0, h).map(clean), date: toDate(String(name).match(/_(\d{8})(?=[_.])/)?.[1]) || ymd(now) });
   }
-  throw new FormatError('知らない形のCSVだよ(楽天カード、PayPay、楽天銀行、ゆうちょ銀行のCSVを入れてね)');
+  if (rows.slice(0, 30).some((r) => clean(r).some((x) => x.startsWith('時価評価額')))) throw new FormatError('楽天証券は、「保有商品一覧」の「すべて」で保存したCSVを入れてね');
+  throw new FormatError('知らない形のCSVだよ(楽天カード、PayPay、楽天銀行、ゆうちょ銀行、楽天証券のCSVを入れてね)');
 }
 
 function readCard(body, col, bad) {
@@ -467,7 +478,7 @@ function readBank(body, col, bad, bank) {
     const merchant = bankName([r[c.n], c.n2 >= 0 ? r[c.n2] : ''].filter(Boolean).join(' ')), n = merchant.toLowerCase().replace(/\s/g, '');
     const rec = { kind: v < 0 ? 'out' : 'in', date, amount: Math.abs(v), merchant, src: v < 0 ? bank : '', dst: v < 0 ? '' : bank, externalId: [bank, date, v, n, left].join('|') };
     // 自分の口座どうしの移動は、支出や収入に数えない
-    const other = /atm|現金|キャッシュカード/.test(n) ? 'cash' : /デビット/.test(n) ? '' : /(paypay|ペイペイ)カ[ー-]ド/.test(n) ? 'paypaycard' : /paypay|ペイペイ/.test(n) ? 'paypay' : v < 0 && /(楽天|ラクテン)カ[ー-]ド/.test(n) ? 'card' : '';
+    const other = /atm|現金|キャッシュカード/.test(n) ? 'cash' : /デビット/.test(n) ? '' : /楽天証券|ラクテンシ[ヨョ]ウケン/.test(n) ? 'rakutensec' : /(paypay|ペイペイ)カ[ー-]ド/.test(n) ? 'paypaycard' : /paypay|ペイペイ/.test(n) ? 'paypay' : v < 0 && /(楽天|ラクテン)カ[ー-]ド/.test(n) ? 'card' : '';
     if (other) { rec.kind = 'move'; rec[v < 0 ? 'dst' : 'src'] = other; }
     else if (v > 0 && /給与|給料|賞与|報酬|キユウヨ|キュウヨ/.test(merchant)) rec.category = '給与・報酬';
     records.push(rec);
@@ -479,6 +490,25 @@ function readBank(body, col, bad, bank) {
     balance = { ...(bals[0].date > bals.at(-1).date ? same[0] : same.at(-1)), account: bank };
   }
   return { kind: 'bank', records, balance };
+}
+
+// 楽天証券の保有商品一覧(すべて)。使うのは評価額とプラスマイナスの合計だけで、銘柄や株数は捨てる
+function readInvest(body, col, bad, _, { above, date }) {
+  const num = (s) => { const t = String(s ?? '').normalize('NFKC').replace(/[,\s円¥+]/g, '').replace(/^[△▲−]/, '-'); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
+  const [k, v, g] = [col('種別'), col('時価評価額[円]'), col('評価損益[円]')];
+  let value = 0, gain = 0, items = 0, noGain = 0, cash = null;
+  for (const [i, r] of body.entries()) {
+    if (/^■/.test(r[0].trim()) || r.length <= Math.max(v, g)) break; // 表の終わり(このあとは為替など)
+    if (!r[k].trim()) continue;
+    const a = num(r[v]), b = num(r[g]);
+    if (a === null) bad(i);
+    value += a; items++; if (b === null) noGain++; else gain += b;
+  }
+  if (!items) throw new FormatError('楽天証券のCSVに、持っている商品が見つからなかったよ');
+  // 上の合計の表に預り金があれば足す
+  const c = above.map((r) => r.findIndex((x) => x.startsWith('時価評価額'))).find((x) => x >= 0);
+  if (c !== undefined) for (const r of above) if (/^(外貨)?預り金/.test(r[0])) { const n = num(r[c]); if (n !== null) cash = (cash ?? 0) + n; }
+  return { kind: 'invest', records: [], balance: { account: 'rakutensec', date, amount: Math.round(value + (cash ?? 0)), gain: noGain ? null : Math.round(gain) }, cash: cash !== null, noGain };
 }
 
 // 前の「わたしの家計簿」から書き出した表
@@ -797,8 +827,9 @@ const actions = {
   '/api/upload': async ({ name, bytes }) => {
     if (bytes.length > 10 * 1024 * 1024) throw new InputError('ファイルが大きすぎるよ');
     try {
-      const r = await change(() => ledger.importRecords(readCsv(Buffer.from(bytes))));
-      const message = `${name}: 新しく${r.added}件、まとめた${r.merged}件、もう入ってた${r.skipped}件`;
+      const got = readCsv(Buffer.from(bytes), name), r = await change(() => ledger.importRecords(got));
+      const message = got.kind === 'invest' ? r.stale ? '楽天証券: もっと新しい残高が入ってるから、変えなかったよ'
+        : `楽天証券: ${got.balance.date.replaceAll('-', '/')}の残高にしたよ${got.cash ? '(預り金も入ってる)' : '(預り金は入ってない)'}${got.noGain ? `。プラスマイナスが読めない商品が${got.noGain}件あって、合計は出してないよ` : ''}` : `${name}: 新しく${r.added}件、まとめた${r.merged}件、もう入ってた${r.skipped}件`;
       say(true, message); return { message };
     } catch (e) { if (e instanceof FormatError) say(false, `${name}: ${e.message}`); throw e; }
   },
@@ -899,6 +930,7 @@ async function load(force) {
 // ---- 表示 ----
 const options = (list, value) => list.map(([v, n]) => el('option', { value: v, textContent: n, selected: v === value }));
 const accOpts = (value, blank = '選ばない') => options([['', blank], ...D.accounts.map((a) => [a.id, a.name])], value);
+const signed = (n) => `${n > 0 ? '+' : ''}${yen(n)}`;
 const accName = (id) => D.accounts.find((a) => a.id === id)?.name || '';
 const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts); sel.value = v; if (sel.selectedIndex < 0) sel.selectedIndex = 0; };
 const none = (t) => el('p', { className: 'note', textContent: t });
@@ -930,10 +962,10 @@ function draw() {
     ...(D.previous ? [[now ? '先月の同じ日までとくらべて' : '前の月とくらべて', `${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
   bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => { $('q').value = ''; go('list', n); });
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total })));
-  $('accs').replaceChildren(D.assets === null ? none('口座を押して今の残高を入れると、そのあとの入出金を足し引きして出すよ。') : line('合計', '', yen(D.assets), null, 'sum'),
-    ...D.accounts.map((a) => line(a.name, a.balance === null ? '' : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))));
+  $('accs').replaceChildren(D.assets === null ? none('口座を押して今の残高を入れると、そのあとの入出金を足し引きして出すよ。') : line('合計', D.accounts.some((a) => a.type === 'invest' && a.balance !== null) ? '証券も入ってるよ' : '', yen(D.assets), null, 'sum'),
+    ...D.accounts.map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${md(a.date)}の数字` : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))));
 
-  keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.map((a) => [a.id, a.name])]));
+  keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.filter((a) => a.type !== 'invest').map((a) => [a.id, a.name])]));
   keep($('fc'), options([['', 'すべて'], ...D.categories.map((c) => [c, c]), ['@in', '収入'], ['@move', '振替']]));
   $('sameBox').hidden = !D.same.length;
   $('same').replaceChildren(...D.same.map((t) => el('li', {},
@@ -998,10 +1030,13 @@ function txForm(t) {
 }
 function accForm(a) {
   const card = a?.type === 'card', name = input(a?.name), bal = amountInput(a && a.balance !== null ? (card ? -a.balance : a.balance) : null);
-  const type = el('select', {}, ...options([['bank', '銀行'], ['pay', '電子マネー'], ['card', 'クレジットカード'], ['cash', '現金']]));
-  openForm(a ? a.name : '口座を追加', [field('名前', name), ...(a ? [] : [field('種類', type)]), field(card ? 'まだ引き落とされてない金額(円)' : a ? '今の残高(円)' : '今の残高(カードは、まだ引き落とされてない金額)', bal),
+  const type = el('select', {}, ...options([['bank', '銀行'], ['pay', '電子マネー'], ['card', 'クレジットカード'], ['cash', '現金'], ['invest', '証券']]));
+  const gain = amountInput(a && a.gain !== null ? Math.abs(a.gain) : null), sign = el('select', { ariaLabel: 'プラスかマイナスか' }, ...options([['1', 'プラス'], ['-1', 'マイナス']], a?.gain < 0 ? '-1' : '1')); // iPhoneの数字キーにマイナスがないので選ぶ形
+  const gainBox = el('div', { className: 'gain' }, field('今のプラスマイナス', sign), field('その金額(円)', gain));
+  (type.onchange = () => { gainBox.hidden = (a ? a.type : type.value) !== 'invest'; })();
+  openForm(a ? a.name : '口座を追加', [field('名前', name), ...(a ? [] : [field('種類', type)]), field(card ? 'まだ引き落とされてない金額(円)' : a ? '今の残高(円)' : '今の残高(カードは、まだ引き落とされてない金額)', bal), gainBox,
     none('ずれたら、ここに正しい金額を入れ直してね。空にすると残高を出さないよ。口座番号や暗証番号は入れないでね。')],
-  () => ['/api/account/save', { id: a?.id, name: name.value, type: type.value, balance: bal.value.trim() ? toInt(bal.value) : null }],
+  () => ['/api/account/save', { id: a?.id, name: name.value, type: type.value, balance: bal.value.trim() ? toInt(bal.value) : null, gain: gainBox.hidden || !gain.value.trim() ? null : toInt(gain.value) * Number(sign.value) || 0 }],
   a && !a.builtin && { ask: `${a.name}を消す？記録は残るよ。`, path: '/api/account/delete', data: { id: a.id } });
 }
 function recForm(r) {
