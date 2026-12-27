@@ -28,3 +28,9 @@ header{padding-top:max(12px,env(safe-area-inset-top))}
 .line>span{min-width:0;overflow-wrap:anywhere}
 .line>b{flex:none}
 #buyDay{max-width:100%}
+.bar[aria-expanded=true],.line[aria-expanded=true]{background:var(--soft);font-weight:700}.drill{margin:0 0 8px 8px;padding-left:10px;border-left:3px solid var(--cover)}.hist .line{font-size:15px}
+[aria-expanded]>span:first-child::before{content:"›";display:inline-block;width:.9em;color:var(--sub)}[aria-expanded=true]>span:first-child::before{content:"⌄"}
+#uploaded{display:grid;gap:6px;justify-items:start;font-size:14px;margin-top:8px;overflow-wrap:anywhere}
+@media(max-width:760px){#v-list thead{display:none}#v-list table,#v-list tbody{display:block}#v-list tr{display:grid;grid-template:"n n n a" "d w s s" "c c c b"/auto auto 1fr auto;gap:4px 10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}#v-list td{padding:0;border:0;white-space:normal;min-width:0}
+#v-list td:nth-child(1){grid-area:d;color:var(--sub);font-size:14px}#v-list td:nth-child(2){grid-area:n;font-weight:700;overflow-wrap:anywhere}#v-list td:nth-child(2) .note{font-weight:400}#v-list td:nth-child(3){grid-area:c}#v-list td:nth-child(4){grid-area:a;font-weight:700;white-space:nowrap}#v-list td:nth-child(5){grid-area:w}#v-list td:nth-child(6){grid-area:s}#v-list td:nth-child(7){grid-area:b}}
+.mhead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 10px;margin:12px 0 0;font-size:14px;color:var(--sub)}.mhead b{color:var(--ink)}.plus>b{color:light-dark(#0b6b3a,#6fd39c)}
