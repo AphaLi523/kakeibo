@@ -116,8 +116,15 @@ function orderDate(date, day) {
   return d.toISOString().slice(0, 10);
 }
 
+// 楽天カードもPayPayカードも、月末しめ・次の月の27日払い(土日と4/29は次の営業日)
+function debitDate(date) {
+  const [y, m] = date.split('-').map(Number), d = new Date(Date.UTC(y, m, 27));
+  while ([0, 6].includes(d.getUTCDay()) || (d.getUTCMonth() === 3 && d.getUTCDate() === 29)) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
 const blank = () => ({
-  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [], funds: [], buys: [], buyDay: null, priceAt: 0,
+  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [], funds: [], buys: [], buyDay: null, payBank: '', priceAt: 0,
   settings: { foodBudget: 40000, includeEatingOut: true }, categories: [...C.CATEGORIES],
   accounts: ACCOUNTS.map(([id, name, type]) => ({ id, name, type, an_amount: null, an_date: null, an_id: null })),
 });
@@ -132,7 +139,7 @@ class Ledger {
       data.accounts.splice(i < 0 ? data.accounts.length : i, 0, { id: 'rakutensec', name: data.accounts.some((a) => a.name === '楽天証券') ? '楽天証券(CSV)' : '楽天証券', type: 'invest', an_amount: null, an_date: null, an_id: null });
     }
     for (const t of data.tx) if (!t.fixed && isTsumitate(t)) Object.assign(t, { kind: 'move', dst: 'rakutensec', category: '' }); // 前に支出で入った分も直す(手で直した記録はそのまま)
-    data.funds ??= []; data.buys ??= []; data.buyDay ??= null; data.priceAt ??= 0;
+    data.funds ??= []; data.buys ??= []; data.buyDay ??= null; data.payBank ??= ''; data.priceAt ??= 0;
     for (const f of data.funds) { f.from ??= data.accounts.find((a) => a.id === 'rakutensec').an_date || ymd(new Date()); f.plan ??= null; }
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
     for (const t of data.tx) if (t.kind === 'out' && !t.fixed && t.category === '未分類') t.category = this.classify(t.merchant); // お店の言葉が増えたら、まだ分かれていない分も分ける
@@ -481,6 +488,30 @@ class Ledger {
       && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && t.category === category)));
     return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
+  setPayBank({ id }) { must(this.d.accounts.some((a) => a.id === id && a.type === 'bank'), '口座が見つからないよ'); this.d.payBank = id; }
+  // カードの引き落とし口座。選んでなければ、前に引き落とされた口座→残高を入れた銀行、の順に予想する
+  payBank() {
+    const banks = this.d.accounts.filter((a) => a.type === 'bank'), cards = new Set(this.d.accounts.filter((a) => a.type === 'card').map((a) => a.id));
+    const last = this.sorted().find((t) => t.kind === 'move' && cards.has(t.dst) && banks.some((a) => a.id === t.src));
+    return banks.find((a) => a.id === this.d.payBank) || banks.find((a) => a.id === last?.src) || banks.find((a) => a.an_amount !== null) || banks[0];
+  }
+  // カードで使って、まだ銀行の残高から引かれていない分を、引き落としの日ごとに。
+  // 銀行の残高が引き落としの日より前のままなら、日がすぎてもまだ引かれていない分として数える(全体の資産がずれないように)
+  cardUse(now = new Date()) {
+    const today = ymd(now), bank = this.payBank(), asOf = bank && bank.an_amount !== null ? bank.an_date : today, bills = new Map();
+    const debits = new Map(this.d.accounts.filter((a) => a.type === 'card').map((a) => [a.id, this.d.tx.filter((t) => t.kind === 'move' && t.dst === a.id && t.amount > 0 && t.date <= today).map((t) => t.date)]));
+    for (const t of this.sorted()) {
+      const id = t.kind === 'in' ? t.dst : t.src;
+      if (!debits.has(id) || t.date > today) continue;
+      const date = debitDate(t.date);
+      if (date <= asOf || debits.get(id).some((d) => d >= date && d < debitDate(date))) continue; // もう引き落とされた
+      const b = bills.get(date) || bills.set(date, { date, late: date <= today, total: 0, items: [] }).get(date);
+      b.total += t.kind === 'in' ? -t.amount : t.amount; b.items.push(t);
+    }
+    const list = [...bills.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+    return { total: total(list.map((b) => ({ amount: b.total }))), bank: bank?.id || '', bills: list };
+  }
+  card(now = new Date()) { const c = this.cardUse(now); return { ...c, bills: c.bills.map((b) => ({ ...b, items: b.items.map((t) => this.view(t)) })) }; }
   // 口座の入出金。delta=その口座が増えた額(減ったらマイナス)。証券のカード積立は、残高と同じく買った日で出す
   history({ account, limit = 50 }, now = new Date()) {
     must(this.d.accounts.some((a) => a.id === account), 'その口座は見つからないよ');
@@ -509,10 +540,11 @@ class Ledger {
     const out = sum('out', month), income = sum('in', month);
     const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: a.gain == null ? null : a.gain + (a.id === 'rakutensec' ? this.fundMove() : 0), balance: this.balance(a, today), builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
     const known = accounts.filter((a) => a.type !== 'card' && a.balance !== null), hasSec = known.some((a) => a.id === 'rakutensec');
-    // カードは口座ではないので合計に入れない。まだ買っていない積立も、お金がまだ銀行にあるので入れない
     // カードには出たけど、まだ買っていない積立
     const wait = hasSec ? this.d.tx.filter((t) => isBuy(t) && this.buyDate(t) > today) : [];
     const pending = total(wait) > 0 ? { amount: total(wait), date: wait.map((t) => this.buyDate(t)).sort()[0] } : null;
+    // 全体の資産 = 口座の残高 − カードの使用分 + まだ買っていない積立(カードの使用分に入っていて、これから証券になるお金)
+    const use = this.cardUse(now), card = { total: use.total, next: use.bills[0]?.date || '', late: use.bills.some((b) => b.late) };
     return {
       month, today, settings: s, categories: this.categories(), locked: C.LOCKED, income: C.INCOME,
       total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
@@ -520,7 +552,7 @@ class Ledger {
       unsorted: by['未分類'] || 0,
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
       months: [5, 4, 3, 2, 1, 0].map((i) => ({ month: back(i), total: sum('out', back(i)), cats: catsOf(back(i)) })),
-      accounts, assets: known.length ? total(known.map((x) => ({ amount: x.balance }))) : null, pending, buyDay: this.d.buyDay,
+      accounts, assets: known.length ? total(known.map((x) => ({ amount: x.balance }))) - card.total + (pending?.amount || 0) : null, card, pending, buyDay: this.d.buyDay,
       planless: this.d.funds.length > 1 && this.d.tx.some((t) => isBuy(t) && this.buyDate(t) >= this.d.funds[0].from && !this.planOf(t)),
       funds: this.d.funds.map((f) => ({ id: f.id, name: f.name, units: this.unitsOf(f), plan: f.plan, nav: f.nav, date: f.date, value: f.nav ? Math.round(this.unitsOf(f) * f.nav / 10000) : null })), fundDate: this.d.funds.reduce((m, f) => (f.date && f.date > m ? f.date : m), ''),
       recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
@@ -1087,6 +1119,7 @@ const actions = {
   '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
   '/api/account/save': L('saveAccount'), '/api/account/delete': L('deleteAccount'), '/api/rec/save': L('saveRec'), '/api/rec/delete': L('deleteRec'),
   '/api/fund/delete': L('deleteFund'), '/api/prices': updatePrices, '/api/funds': async () => ({ list: await fundList() }),
+  '/api/paybank': (b) => change(() => ledger.setPayBank(b)),
   '/api/buyday': async (b) => { await change(() => ledger.setBuyDay(b)); await updatePrices(); },
   '/api/fund/save': async ({ id, code, units, plan }) => { const fund = id ? null : (await fundList()).find((x) => x.code === code); await change(() => ledger.saveFund({ id, fund, units, plan })); await updatePrices(); },
   '/api/upload': async ({ name, bytes }) => {
@@ -1124,6 +1157,7 @@ window.kakeibo = {
       if (data) return (await actions[path](data)) ?? {};
       const url = new URL(path, HERE), p = Object.fromEntries(url.searchParams);
       if (url.pathname === '/api/search') return ledger.search(p);
+      if (url.pathname === '/api/card') return ledger.card();
       if (url.pathname === '/api/history') return ledger.history(p);
       return { ...ledger.summary(p.month || ymd(new Date()).slice(0, 7)), log, mail: { status, connected: practice || Boolean(token) } };
     } catch (e) { throw nice(e); }
@@ -1175,8 +1209,8 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const toInt = (s) => { const t = String(s).normalize('NFKC').replace(/[,\s円¥]/g, ''); return /^-?\d+$/.test(t) ? Number(t) : NaN; };
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 let month = '', D = null, view = 'home', last = '';
-let openMonth = '', openCat = '', hist = null; // 「6か月の支出」で開いている月と分類、その記録
-let openAcc = '', accLimit = 50, accHist = null; // 開いている口座と、その入出金
+// 別の画面。{ acc: 口座 } / { card: true } / { month } / { month, cat }。more=その画面に出す記録
+let page = {}, accLimit = 50, more = null;
 
 // ---- 通信 ----
 function fail(e) { $('error').textContent = e.message; $('error').hidden = false; }
@@ -1194,12 +1228,9 @@ async function load(force) {
     const d = await api(`/api/summary${month ? `?month=${month}` : ''}`);
     const first = !D; D = d; month = d.month;
     const list = view === 'list' ? await api(`/api/search?${query()}`) : null;
-    if (!d.months.some((m) => m.month === openMonth)) openMonth = openCat = '';
-    if (!d.months.find((m) => m.month === openMonth)?.cats.some((c) => c.name === openCat)) openCat = '';
-    hist = openCat ? await api(`/api/search?${new URLSearchParams({ month: openMonth, category: openCat })}`) : null;
-    if (!d.accounts.some((a) => a.id === openAcc)) openAcc = '';
-    accHist = openAcc ? await api(`/api/history?${new URLSearchParams({ account: openAcc, limit: accLimit })}`) : null;
-    const s = JSON.stringify([d, list, view, openMonth, openCat, hist, openAcc, accHist]);
+    if (view === 'page' && page.acc && !d.accounts.some((a) => a.id === page.acc)) view = 'home'; // 消した口座
+    more = view !== 'page' ? null : page.card ? await api('/api/card') : page.acc ? await api(`/api/history?${new URLSearchParams({ account: page.acc, limit: accLimit })}`) : page.cat ? await api(`/api/search?${new URLSearchParams({ month: page.month, category: page.cat })}`) : null;
+    const s = JSON.stringify([d, list, view, page, more]);
     if (!force && s === last) return;
     last = s; if (first) $('date').value = d.today;
     draw(); if (list) drawList(list);
@@ -1217,7 +1248,7 @@ function bars(box, rows, click) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   box.replaceChildren(...(rows.length ? rows.map((r) => {
     const i = el('i'); i.style.width = `${Math.max(0, r.value) / max * 100}%`;
-    return el(click ? 'button' : 'div', { className: 'bar', title: `${r.name}: ${yen(r.value)}`, onclick: click ? () => click(r.name) : null }, el('span', { textContent: r.name }), el('div', {}, i), el('span', { textContent: yen(r.value) }));
+    return el(click ? 'button' : 'div', { className: 'bar', title: `${r.name}: ${yen(r.value)}`, onclick: click ? () => click(r.name, r) : null }, el('span', { textContent: r.name }), el('div', {}, i), el('span', { textContent: yen(r.value) }));
   }) : [none('まだ何も入ってないよ。')]));
 }
 const line = (name, sub, value, onclick, cls = '') => el(onclick ? 'button' : 'div', { className: `line ${cls}`, onclick }, el('span', { textContent: name }, ...(sub ? [el('small', { textContent: sub })] : [])), el('b', { textContent: value }));
@@ -1233,16 +1264,19 @@ function draw() {
   const pct = st.foodBudget ? Math.min(100, Math.max(0, food.spent / st.foodBudget * 100)) : 100;
   $('meterFill').style.width = `${pct}%`; $('meter').setAttribute('aria-label', `予算の${Math.round(pct)}%を使用`);
   $('unsorted').textContent = D.unsorted > 0 ? `まだ分けてない分が${yen(D.unsorted)}あるよ。全部食費だったら残りは${yen(food.remaining - D.unsorted)}。` : '';
-  for (const v of ['home', 'list', 'set']) $(`v-${v}`).hidden = v !== view;
-  document.querySelectorAll('[data-view]').forEach((b) => (b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  document.body.classList.toggle('sub', view === 'page'); if (view === 'page') drawPage();
+  for (const v of ['home', 'list', 'set', 'page']) $(`v-${v}`).hidden = v !== view;
+  document.querySelectorAll('[data-view]').forEach((b) => (b.dataset.view === (view === 'page' ? 'home' : view) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
 
   const diff = D.total - D.previous;
   $('trio').replaceChildren(...[['使ったお金', yen(D.total)], ['収入', yen(D.incomeTotal)], ['収支', `${D.net > 0 ? '+' : ''}${yen(D.net)}`],
     ...(D.previous ? [[now ? '先月の同じ日までとくらべて' : '前の月とくらべて', `${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
-  bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => { $('q').value = ''; go('list', n); });
-  drawMonths();
-  $('accs').replaceChildren(D.assets === null ? none('口座を押すと入出金が見れるよ。そこで今の残高を入れると、そのあとの分を足し引きして出すよ。') : line('合計', D.accounts.some((a) => a.type === 'invest' && a.balance !== null) ? '証券も入ってるよ。カードの引き落としはまだ引いてないよ' : 'カードの引き落としはまだ引いてないよ', yen(D.assets), null, 'sum'),
-    ...D.accounts.filter((a) => a.type !== 'card' || !a.builtin).flatMap((a) => accRow(a, line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => {}))), ...(D.pending ? [line('積立で買う予定', `楽天カードで払った分。${md(D.pending.date)}ごろに楽天証券に入るよ。合計には入れてないよ`, yen(D.pending.amount))] : []));
+  bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => open({ month, cat: n }));
+  bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
+  $('accs').replaceChildren(...D.accounts.filter((a) => a.type !== 'card').map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go')),
+    line('クレジットカード使用分', D.card.next ? `まだ引き落とされてない分。${D.card.late ? '銀行の残高が古いよ、押して見てね' : `次は${md(D.card.next)}ごろ`}` : 'まだ引き落とされてない分はないよ', yen(-D.card.total || 0), () => open({ card: true }), 'go'),
+    ...(D.pending ? [line('積立で買う予定', `楽天カードで払った分。${md(D.pending.date)}ごろに楽天証券に入るよ`, yen(D.pending.amount))] : []),
+    D.assets === null ? none('口座を押して今の残高を入れると、全体の資産が出るよ。') : line('全体の資産', D.accounts.some((a) => a.type !== 'card' && a.balance === null) ? '残高を入れた口座だけで計算してるよ' : '', yen(D.assets), null, 'sum'));
 
   keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.filter((a) => a.type !== 'invest').map((a) => [a.id, a.name])]));
   keep($('fc'), options([['', 'すべて'], ...D.categories.map((c) => [c, c]), ['@in', '収入'], ['@move', '振替']]));
@@ -1259,44 +1293,52 @@ function draw() {
   $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${r.category}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
-const opener = (b, key, open, click) => { b.dataset.key = key; b.setAttribute('aria-expanded', String(open)); b.onclick = click; return b; };
-const refocus = (box, key) => [...$(box).querySelectorAll('button')].find((b) => b.dataset.key === key)?.focus({ preventScroll: true });
-// 口座 → 入出金。押すとその下に開く
-function accRow(a, row) {
-  const open = a.id === openAcc, h = accHist;
-  opener(row, a.id, open, async () => { openAcc = open ? '' : a.id; accLimit = 50; await load(true); refocus('accs', a.id); });
-  if (!open || !h) return [row];
-  const out = []; let m = '';
-  for (const t of h.items) {
-    const mo = t.day.slice(0, 7);
-    if (mo !== m) { m = mo; const s = h.months[mo]; out.push(el('p', { className: 'mhead' }, el('b', { textContent: `${mo.slice(0, 4)}年${Number(mo.slice(5))}月` }), el('span', { textContent: `入 ${yen(s.in)}・出 ${yen(s.out)}` }))); }
-    const other = accName(t.src === a.id ? t.dst : t.src);
-    const what = t.kind === 'move' ? (other ? (t.delta < 0 ? `${other}へ` : `${other}から`) : '振替') : t.category;
-    out.push(line(t.merchant || (t.status === '速報' ? '(お店の名前待ち)' : '(名前なし)'), [md(t.day), what, t.cancel && CANCELS[t.cancel], t.memo].filter(Boolean).join('・'), signed(t.delta), () => txForm(t), t.delta > 0 ? 'plus' : ''));
+// 画面を切りかえる。iPhoneの「戻る」の動きでも帰れるように、ブラウザの履歴に1つずつ足す(y=戻ったときの位置)
+async function open(to) {
+  history.replaceState({ ...history.state, y: scrollY }, ''); history.pushState({ page: to }, '');
+  page = to; accLimit = 50; view = 'page'; await load(true); scrollTo(0, 0); $('back').focus({ preventScroll: true });
+}
+$('back').onclick = () => history.back();
+addEventListener('popstate', async (e) => {
+  if (!D) return; if ($('dlg').open) $('dlg').close();
+  if (e.state?.page) { page = e.state.page; view = 'page'; } else if (view === 'page') view = 'home'; else return;
+  await load(true); scrollTo(0, e.state?.y || 0);
+});
+const jpMonth = (m) => `${m.slice(0, 4)}年${Number(m.slice(5))}月`;
+const shop = (t) => t.merchant || (t.status === '速報' ? '(お店の名前待ち)' : '(名前なし)');
+const small = (...a) => a.filter(Boolean).join('・');
+function drawPage() {
+  const put = (title, amount, sub, head, rows) => { $('pTitle').textContent = title; $('pAmount').textContent = amount; $('pSub').textContent = sub; $('pHead').textContent = head; $('pItems').replaceChildren(...rows); };
+  $('pEdit').hidden = !page.acc;
+  if (page.card) return drawCard(put);
+  if (page.acc) return drawAcc(put);
+  const m = D.months.find((x) => x.month === page.month) || { total: 0, cats: [] };
+  if (!page.cat) {
+    return put(`${jpMonth(page.month)}の支出`, yen(m.total), '分類を押すと、使った記録が出るよ。', '分類ごと', m.cats.length ? m.cats.map((c) => line(c.name, small(`${c.count}件`, m.total > 0 && c.total > 0 && `${Math.round(c.total / m.total * 100)}%`), yen(c.total), () => open({ month: page.month, cat: c.name }), 'go')) : [none('この月の支出はまだないよ。')]);
   }
-  return [row, el('div', { className: 'drill hist' }, el('div', { className: 'row' }, el('button', { type: 'button', textContent: a.balance === null ? '残高を入れる' : '残高を直す', onclick: () => accForm(a) })),
-    ...(a.id === 'rakutensec' ? [none('投信の値段が動いた分は、ここには出ないよ。')] : []), ...(out.length ? out : [none('入出金はまだないよ。')]),
-    ...(h.count > h.items.length ? [el('button', { type: 'button', textContent: `もっと見る(あと${h.count - h.items.length}件)`, onclick: () => { accLimit += 100; load(true); } })] : []))];
+  put(page.cat, yen(m.cats.find((c) => c.name === page.cat)?.total || 0), small(jpMonth(page.month), `${more.count}件`), '使った記録', [
+    ...(more.count ? more.items.map((t) => line(shop(t), small(md(t.date), accName(t.src), CANCELS[t.cancel], t.memo), yen(t.amount), () => txForm(t))) : [none('この分類の記録はもうないよ。')]),
+    ...(more.count > more.items.length ? [none(`新しい${more.items.length}件だけ出してるよ。`)] : [])]);
 }
-// 月 → 分類 → 使った記録。押すとその下に開く
-async function toggle(m, c, key) {
-  if (c === undefined) { openMonth = openMonth === m ? '' : m; openCat = ''; } else openCat = openCat === c ? '' : c;
-  await load(true); refocus('months', key);
+function drawCard(put) {
+  const sel = el('select', { onchange: () => { const id = sel.value; sel.blur(); act('/api/paybank', { id }); } }, ...options(D.accounts.filter((a) => a.type === 'bank').map((a) => [a.id, a.name]), more.bank));
+  const rows = more.bills.flatMap((b) => [el('p', { className: 'mhead' }, el('b', { textContent: `${md(b.date)}ごろ引き落とし` }), el('span', { textContent: yen(b.total) })),
+    ...(b.late ? [none(`${accName(more.bank)}の残高がこの日より前のままだから、まだ引いてあるよ。CSVを入れるか残高を直すと、ここから消えるよ。`)] : []),
+    ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : t.category, CANCELS[t.cancel], t.memo), yen(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
+  put('クレジットカード使用分', yen(-more.total || 0), 'まだ引き落とされてない分。家計簿に入ってる記録から出してるよ。分割やリボも全額で数えるよ', '引き落としの日ごと', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('まだ引き落とされてない分はないよ。')])]);
 }
-function drawMonths() {
-  const max = Math.max(1, ...D.months.map((m) => m.total));
-  $('months').replaceChildren(...D.months.flatMap((m) => {
-    const open = m.month === openMonth, i = el('i'); i.style.width = `${Math.max(0, m.total) / max * 100}%`;
-    const row = opener(el('button', { className: 'bar' }, el('span', { textContent: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}` }), el('div', {}, i), el('span', { textContent: yen(m.total) })), m.month, open, () => toggle(m.month, undefined, m.month));
-    if (!open) return [row];
-    return [row, el('div', { className: 'drill' }, ...(m.cats.length ? m.cats.flatMap((c) => {
-      const on = c.name === openCat, key = `${m.month}|${c.name}`;
-      const b = opener(line(c.name, `${c.count}件${m.total > 0 && c.total > 0 ? `・${Math.round(c.total / m.total * 100)}%` : ''}`, yen(c.total), () => {}), key, on, () => toggle(m.month, c.name, key));
-      if (!on || !hist) return [b];
-      return [b, el('div', { className: 'drill hist' }, ...hist.items.map((t) => line(t.merchant || (t.status === '速報' ? '(お店の名前待ち)' : '(名前なし)'), [md(t.date), accName(t.src), t.cancel && CANCELS[t.cancel], t.memo].filter(Boolean).join('・'), yen(t.amount), () => txForm(t))),
-        ...(hist.count > hist.items.length ? [none(`新しい${hist.items.length}件だけ出してるよ。`)] : []))];
-    }) : [none('この月の支出はまだないよ。')]))];
-  }));
+function drawAcc(put) {
+  const a = D.accounts.find((x) => x.id === page.acc), rows = []; let mo = '';
+  $('pEdit').textContent = a.balance === null ? '残高を入れる' : '残高を直す'; $('pEdit').onclick = () => accForm(a);
+  for (const t of more.items) {
+    if (t.day.slice(0, 7) !== mo) { mo = t.day.slice(0, 7); const s = more.months[mo]; rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: `入 ${yen(s.in)}・出 ${yen(s.out)}` }))); }
+    const other = accName(t.src === a.id ? t.dst : t.src);
+    const what = t.kind === 'move' ? (other ? `${other}${t.delta < 0 ? 'へ' : 'から'}` : '振替') : t.category;
+    rows.push(line(shop(t), small(md(t.day), what, CANCELS[t.cancel], t.memo), signed(t.delta), () => txForm(t), t.delta > 0 ? 'plus' : ''));
+  }
+  if (!rows.length) rows.push(none(`入出金はまだないよ。${['rakuten', 'yucho', 'paypay'].includes(a.id) ? '「取込・設定」でCSVを入れると出るよ。' : ''}`));
+  if (more.count > more.items.length) rows.push(el('button', { type: 'button', textContent: `もっと見る(あと${more.count - more.items.length}件)`, onclick: () => { accLimit += 100; load(true); } }));
+  put(a.name, a.balance === null ? '残高はまだ' : yen(a.balance), a.balance === null ? '' : a.type === 'invest' ? small(a.gain !== null && `プラスマイナス ${signed(a.gain)}`, a.id === 'rakutensec' && '投信の値段が動いた分は、下の履歴には出ないよ') : `${md(a.date)}の残高から計算`, '入出金', rows);
 }
 const CANCELS = { refund: 'キャンセル・返金', part: '一部キャンセルずみ', all: 'キャンセルずみ' };
 function drawList({ count, items }) {
