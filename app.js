@@ -1210,7 +1210,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const toInt = (s) => { const t = String(s).normalize('NFKC').replace(/[,\s円¥]/g, ''); return /^-?\d+$/.test(t) ? Number(t) : NaN; };
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 let month = '', D = null, view = 'home', last = '';
-// 別の画面。{ acc: 口座 } / { card: カード } / { month } / { month, cat }。more=その画面に出す記録
+// 別の画面。{ acc: 口座 } / { banks: true } / { card: カード } / { month } / { month, cat }。more=その画面に出す記録
 let page = {}, accLimit = 50, more = null;
 
 // ---- 通信 ----
@@ -1254,6 +1254,13 @@ function bars(box, rows, click) {
 }
 const line = (name, sub, value, onclick, cls = '') => el(onclick ? 'button' : 'div', { className: `line ${cls}`, onclick }, el('span', { textContent: name }, ...(sub ? [el('small', { textContent: sub })] : [])), el('b', { textContent: value }));
 
+const accLine = (a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go');
+// ホームでは銀行を1行にまとめる(見た目だけ。残高や引き落としの計算は銀行ごとのまま)
+function bankSum() {
+  const list = D.accounts.filter((a) => a.type === 'bank'), known = list.filter((a) => a.balance !== null), yet = list.filter((a) => a.balance === null);
+  return { list, text: known.length ? yen(known.reduce((n, a) => n + a.balance, 0)) : '残高はまだ', sub: known.length && yet.length ? `${yet.map((a) => a.name).join('・')}の残高はまだ` : list.map((a) => a.name).join('・') };
+}
+
 function draw() {
   const { food, settings: st, today } = D, now = month === today.slice(0, 7), over = food.remaining < 0;
   $('month').textContent = `${month.slice(0, 4)}年${Number(month.slice(5))}月`;
@@ -1274,7 +1281,8 @@ function draw() {
     ...(D.previous ? [[now ? '先月の同じ日までとくらべて' : '前の月とくらべて', `${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
   bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => open({ month, cat: n }));
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
-  $('accs').replaceChildren(...D.accounts.filter((a) => a.type !== 'card').map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go')),
+  const banks = bankSum();
+  $('accs').replaceChildren(...D.accounts.filter((a) => a.type !== 'card' && (a.type !== 'bank' || a === banks.list[0])).map((a) => (a.type === 'bank' ? line('銀行', banks.sub, banks.text, () => open({ banks: true }), 'go') : accLine(a))),
     el('p', { className: 'mhead' }, el('b', { textContent: 'クレジットカード使用分' })), ...D.cards.map((c) => line(c.name, c.next ? `まだ引き落とされてない分。${c.late ? '銀行の残高が古いよ、押して見てね' : `次は${md(c.next)}ごろ`}` : 'まだ引き落とされてない分はないよ', yen(-c.total || 0), () => open({ card: c.id }), 'go')),
     ...(D.pending ? [line('積立で買う予定', `楽天カードで払った分。${md(D.pending.date)}ごろに楽天証券に入るよ`, yen(D.pending.amount))] : []),
     D.assets === null ? none('口座を押して今の残高を入れると、全体の資産が出るよ。') : line('全体の資産', D.accounts.some((a) => a.type !== 'card' && a.balance === null) ? '残高を入れた口座だけで計算してるよ' : '', yen(D.assets), null, 'sum'));
@@ -1311,6 +1319,7 @@ const small = (...a) => a.filter(Boolean).join('・');
 function drawPage() {
   const put = (title, amount, sub, head, rows) => { $('pTitle').textContent = title; $('pAmount').textContent = amount; $('pSub').textContent = sub; $('pHead').textContent = head; $('pItems').replaceChildren(...rows); };
   $('pEdit').hidden = !page.acc;
+  if (page.banks) { const b = bankSum(); return put('銀行', b.text, b.sub, '銀行ごと', b.list.map(accLine)); }
   if (page.card) return drawCard(put);
   if (page.acc) return drawAcc(put);
   const m = D.months.find((x) => x.month === page.month) || { total: 0, cats: [] };
