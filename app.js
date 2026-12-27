@@ -116,6 +116,7 @@ function orderDate(date, day) {
   return d.toISOString().slice(0, 10);
 }
 
+const PAY_BANK = { card: 'rakuten', paypaycard: 'yucho' }; // 引き落とし口座の初めの値(画面で変えられる)
 // 楽天カードもPayPayカードも、月末しめ・次の月の27日払い(土日と4/29は次の営業日)
 function debitDate(date) {
   const [y, m] = date.split('-').map(Number), d = new Date(Date.UTC(y, m, 27));
@@ -124,7 +125,7 @@ function debitDate(date) {
 }
 
 const blank = () => ({
-  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [], funds: [], buys: [], buyDay: null, payBank: '', priceAt: 0,
+  version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [], funds: [], buys: [], buyDay: null, payBank: {}, priceAt: 0,
   settings: { foodBudget: 40000, includeEatingOut: true }, categories: [...C.CATEGORIES],
   accounts: ACCOUNTS.map(([id, name, type]) => ({ id, name, type, an_amount: null, an_date: null, an_id: null })),
 });
@@ -139,7 +140,7 @@ class Ledger {
       data.accounts.splice(i < 0 ? data.accounts.length : i, 0, { id: 'rakutensec', name: data.accounts.some((a) => a.name === '楽天証券') ? '楽天証券(CSV)' : '楽天証券', type: 'invest', an_amount: null, an_date: null, an_id: null });
     }
     for (const t of data.tx) if (!t.fixed && isTsumitate(t)) Object.assign(t, { kind: 'move', dst: 'rakutensec', category: '' }); // 前に支出で入った分も直す(手で直した記録はそのまま)
-    data.funds ??= []; data.buys ??= []; data.buyDay ??= null; data.payBank ??= ''; data.priceAt ??= 0;
+    data.funds ??= []; data.buys ??= []; data.buyDay ??= null; if (typeof data.payBank !== 'object' || !data.payBank) data.payBank = {}; // 前の版は全部のカードで1つだったので、カードごとの初めの口座から選び直す
     for (const f of data.funds) { f.from ??= data.accounts.find((a) => a.id === 'rakutensec').an_date || ymd(new Date()); f.plan ??= null; }
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
     for (const t of data.tx) if (t.kind === 'out' && !t.fixed && t.category === '未分類') t.category = this.classify(t.merchant); // お店の言葉が増えたら、まだ分かれていない分も分ける
@@ -488,30 +489,30 @@ class Ledger {
       && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && t.category === category)));
     return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
-  setPayBank({ id }) { must(this.d.accounts.some((a) => a.id === id && a.type === 'bank'), '口座が見つからないよ'); this.d.payBank = id; }
-  // カードの引き落とし口座。選んでなければ、前に引き落とされた口座→残高を入れた銀行、の順に予想する
-  payBank() {
-    const banks = this.d.accounts.filter((a) => a.type === 'bank'), cards = new Set(this.d.accounts.filter((a) => a.type === 'card').map((a) => a.id));
-    const last = this.sorted().find((t) => t.kind === 'move' && cards.has(t.dst) && banks.some((a) => a.id === t.src));
-    return banks.find((a) => a.id === this.d.payBank) || banks.find((a) => a.id === last?.src) || banks.find((a) => a.an_amount !== null) || banks[0];
+  isCard(id) { return this.d.accounts.some((a) => a.id === id && a.type === 'card'); }
+  setPayBank({ card, id }) { must(this.isCard(card) && this.d.accounts.some((a) => a.id === id && a.type === 'bank'), '口座が見つからないよ'); this.d.payBank[card] = id; }
+  // カードの引き落とし口座。選んでなければ、初めの値→前に引き落とされた口座→残高を入れた銀行、の順に予想する
+  payBank(card) {
+    const banks = this.d.accounts.filter((a) => a.type === 'bank');
+    const last = this.sorted().find((t) => t.kind === 'move' && t.dst === card && banks.some((a) => a.id === t.src));
+    return banks.find((a) => a.id === (this.d.payBank[card] || PAY_BANK[card])) || banks.find((a) => a.id === last?.src) || banks.find((a) => a.an_amount !== null) || banks[0];
   }
-  // カードで使って、まだ銀行の残高から引かれていない分を、引き落としの日ごとに。
+  // そのカードで使って、まだ銀行の残高から引かれていない分を、引き落としの日ごとに。
   // 銀行の残高が引き落としの日より前のままなら、日がすぎてもまだ引かれていない分として数える(全体の資産がずれないように)
-  cardUse(now = new Date()) {
-    const today = ymd(now), bank = this.payBank(), asOf = bank && bank.an_amount !== null ? bank.an_date : today, bills = new Map();
-    const debits = new Map(this.d.accounts.filter((a) => a.type === 'card').map((a) => [a.id, this.d.tx.filter((t) => t.kind === 'move' && t.dst === a.id && t.amount > 0 && t.date <= today).map((t) => t.date)]));
+  cardUse(card, now = new Date()) {
+    const today = ymd(now), bank = this.payBank(card), asOf = bank && bank.an_amount !== null ? bank.an_date : today, bills = new Map();
+    const debits = this.d.tx.filter((t) => t.kind === 'move' && t.dst === card && t.amount > 0 && t.date <= today).map((t) => t.date);
     for (const t of this.sorted()) {
-      const id = t.kind === 'in' ? t.dst : t.src;
-      if (!debits.has(id) || t.date > today) continue;
+      if ((t.kind === 'in' ? t.dst : t.src) !== card || t.date > today) continue;
       const date = debitDate(t.date);
-      if (date <= asOf || debits.get(id).some((d) => d >= date && d < debitDate(date))) continue; // もう引き落とされた
+      if (date <= asOf || debits.some((d) => d >= date && d < debitDate(date))) continue; // もう引き落とされた
       const b = bills.get(date) || bills.set(date, { date, late: date <= today, total: 0, items: [] }).get(date);
       b.total += t.kind === 'in' ? -t.amount : t.amount; b.items.push(t);
     }
     const list = [...bills.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
     return { total: total(list.map((b) => ({ amount: b.total }))), bank: bank?.id || '', bills: list };
   }
-  card(now = new Date()) { const c = this.cardUse(now); return { ...c, bills: c.bills.map((b) => ({ ...b, items: b.items.map((t) => this.view(t)) })) }; }
+  card({ id }, now = new Date()) { must(this.isCard(id), 'そのカードは見つからないよ'); const c = this.cardUse(id, now); return { ...c, bills: c.bills.map((b) => ({ ...b, items: b.items.map((t) => this.view(t)) })) }; }
   // 口座の入出金。delta=その口座が増えた額(減ったらマイナス)。証券のカード積立は、残高と同じく買った日で出す
   history({ account, limit = 50 }, now = new Date()) {
     must(this.d.accounts.some((a) => a.id === account), 'その口座は見つからないよ');
@@ -544,7 +545,7 @@ class Ledger {
     const wait = hasSec ? this.d.tx.filter((t) => isBuy(t) && this.buyDate(t) > today) : [];
     const pending = total(wait) > 0 ? { amount: total(wait), date: wait.map((t) => this.buyDate(t)).sort()[0] } : null;
     // 全体の資産 = 口座の残高 − カードの使用分 + まだ買っていない積立(カードの使用分に入っていて、これから証券になるお金)
-    const use = this.cardUse(now), card = { total: use.total, next: use.bills[0]?.date || '', late: use.bills.some((b) => b.late) };
+    const cards = this.d.accounts.filter((a) => a.type === 'card').map((a) => { const u = this.cardUse(a.id, now); return { id: a.id, name: a.name, total: u.total, next: u.bills[0]?.date || '', late: u.bills.some((b) => b.late) }; });
     return {
       month, today, settings: s, categories: this.categories(), locked: C.LOCKED, income: C.INCOME,
       total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
@@ -552,7 +553,7 @@ class Ledger {
       unsorted: by['未分類'] || 0,
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
       months: [5, 4, 3, 2, 1, 0].map((i) => ({ month: back(i), total: sum('out', back(i)), cats: catsOf(back(i)) })),
-      accounts, assets: known.length ? total(known.map((x) => ({ amount: x.balance }))) - card.total + (pending?.amount || 0) : null, card, pending, buyDay: this.d.buyDay,
+      accounts, assets: known.length ? total(known.map((x) => ({ amount: x.balance }))) - cards.reduce((n, c) => n + c.total, 0) + (pending?.amount || 0) : null, cards, pending, buyDay: this.d.buyDay,
       planless: this.d.funds.length > 1 && this.d.tx.some((t) => isBuy(t) && this.buyDate(t) >= this.d.funds[0].from && !this.planOf(t)),
       funds: this.d.funds.map((f) => ({ id: f.id, name: f.name, units: this.unitsOf(f), plan: f.plan, nav: f.nav, date: f.date, value: f.nav ? Math.round(this.unitsOf(f) * f.nav / 10000) : null })), fundDate: this.d.funds.reduce((m, f) => (f.date && f.date > m ? f.date : m), ''),
       recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
@@ -1157,7 +1158,7 @@ window.kakeibo = {
       if (data) return (await actions[path](data)) ?? {};
       const url = new URL(path, HERE), p = Object.fromEntries(url.searchParams);
       if (url.pathname === '/api/search') return ledger.search(p);
-      if (url.pathname === '/api/card') return ledger.card();
+      if (url.pathname === '/api/card') return ledger.card(p);
       if (url.pathname === '/api/history') return ledger.history(p);
       return { ...ledger.summary(p.month || ymd(new Date()).slice(0, 7)), log, mail: { status, connected: practice || Boolean(token) } };
     } catch (e) { throw nice(e); }
@@ -1209,7 +1210,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const toInt = (s) => { const t = String(s).normalize('NFKC').replace(/[,\s円¥]/g, ''); return /^-?\d+$/.test(t) ? Number(t) : NaN; };
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 let month = '', D = null, view = 'home', last = '';
-// 別の画面。{ acc: 口座 } / { card: true } / { month } / { month, cat }。more=その画面に出す記録
+// 別の画面。{ acc: 口座 } / { card: カード } / { month } / { month, cat }。more=その画面に出す記録
 let page = {}, accLimit = 50, more = null;
 
 // ---- 通信 ----
@@ -1229,7 +1230,7 @@ async function load(force) {
     const first = !D; D = d; month = d.month;
     const list = view === 'list' ? await api(`/api/search?${query()}`) : null;
     if (view === 'page' && page.acc && !d.accounts.some((a) => a.id === page.acc)) view = 'home'; // 消した口座
-    more = view !== 'page' ? null : page.card ? await api('/api/card') : page.acc ? await api(`/api/history?${new URLSearchParams({ account: page.acc, limit: accLimit })}`) : page.cat ? await api(`/api/search?${new URLSearchParams({ month: page.month, category: page.cat })}`) : null;
+    more = view !== 'page' ? null : page.card ? await api(`/api/card?${new URLSearchParams({ id: page.card })}`) : page.acc ? await api(`/api/history?${new URLSearchParams({ account: page.acc, limit: accLimit })}`) : page.cat ? await api(`/api/search?${new URLSearchParams({ month: page.month, category: page.cat })}`) : null;
     const s = JSON.stringify([d, list, view, page, more]);
     if (!force && s === last) return;
     last = s; if (first) $('date').value = d.today;
@@ -1274,7 +1275,7 @@ function draw() {
   bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => open({ month, cat: n }));
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
   $('accs').replaceChildren(...D.accounts.filter((a) => a.type !== 'card').map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go')),
-    line('クレジットカード使用分', D.card.next ? `まだ引き落とされてない分。${D.card.late ? '銀行の残高が古いよ、押して見てね' : `次は${md(D.card.next)}ごろ`}` : 'まだ引き落とされてない分はないよ', yen(-D.card.total || 0), () => open({ card: true }), 'go'),
+    el('p', { className: 'mhead' }, el('b', { textContent: 'クレジットカード使用分' })), ...D.cards.map((c) => line(c.name, c.next ? `まだ引き落とされてない分。${c.late ? '銀行の残高が古いよ、押して見てね' : `次は${md(c.next)}ごろ`}` : 'まだ引き落とされてない分はないよ', yen(-c.total || 0), () => open({ card: c.id }), 'go')),
     ...(D.pending ? [line('積立で買う予定', `楽天カードで払った分。${md(D.pending.date)}ごろに楽天証券に入るよ`, yen(D.pending.amount))] : []),
     D.assets === null ? none('口座を押して今の残高を入れると、全体の資産が出るよ。') : line('全体の資産', D.accounts.some((a) => a.type !== 'card' && a.balance === null) ? '残高を入れた口座だけで計算してるよ' : '', yen(D.assets), null, 'sum'));
 
@@ -1321,11 +1322,11 @@ function drawPage() {
     ...(more.count > more.items.length ? [none(`新しい${more.items.length}件だけ出してるよ。`)] : [])]);
 }
 function drawCard(put) {
-  const sel = el('select', { onchange: () => { const id = sel.value; sel.blur(); act('/api/paybank', { id }); } }, ...options(D.accounts.filter((a) => a.type === 'bank').map((a) => [a.id, a.name]), more.bank));
+  const sel = el('select', { onchange: () => { const id = sel.value; sel.blur(); act('/api/paybank', { card: page.card, id }); } }, ...options(D.accounts.filter((a) => a.type === 'bank').map((a) => [a.id, a.name]), more.bank));
   const rows = more.bills.flatMap((b) => [el('p', { className: 'mhead' }, el('b', { textContent: `${md(b.date)}ごろ引き落とし` }), el('span', { textContent: yen(b.total) })),
     ...(b.late ? [none(`${accName(more.bank)}の残高がこの日より前のままだから、まだ引いてあるよ。CSVを入れるか残高を直すと、ここから消えるよ。`)] : []),
     ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : t.category, CANCELS[t.cancel], t.memo), yen(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
-  put('クレジットカード使用分', yen(-more.total || 0), 'まだ引き落とされてない分。家計簿に入ってる記録から出してるよ。分割やリボも全額で数えるよ', '引き落としの日ごと', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('まだ引き落とされてない分はないよ。')])]);
+  put(`${accName(page.card)}の使用分`, yen(-more.total || 0), 'まだ引き落とされてない分。家計簿に入ってる記録から出してるよ。分割やリボも全額で数えるよ', '引き落としの日ごと', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('まだ引き落とされてない分はないよ。')])]);
 }
 function drawAcc(put) {
   const a = D.accounts.find((x) => x.id === page.acc), rows = []; let mo = '';
