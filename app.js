@@ -491,7 +491,8 @@ class Ledger {
     const back = (i) => ymd(new Date(y, m - 1 - i, 1)).slice(0, 7);
     const out = sum('out', month), income = sum('in', month);
     const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: a.gain == null ? null : a.gain + (a.id === 'rakutensec' ? this.fundMove() : 0), balance: this.balance(a, today), builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
-    const known = accounts.filter((a) => a.balance !== null), hasSec = known.some((a) => a.id === 'rakutensec');
+    const known = accounts.filter((a) => a.type !== 'card' && a.balance !== null), hasSec = known.some((a) => a.id === 'rakutensec');
+    // カードは口座ではないので合計に入れない。まだ買っていない積立も、お金がまだ銀行にあるので入れない
     // カードには出たけど、まだ買っていない積立
     const wait = hasSec ? this.d.tx.filter((t) => isBuy(t) && this.buyDate(t) > today) : [];
     const pending = total(wait) > 0 ? { amount: total(wait), date: wait.map((t) => this.buyDate(t)).sort()[0] } : null;
@@ -502,7 +503,7 @@ class Ledger {
       unsorted: by['未分類'] || 0,
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
       months: [5, 4, 3, 2, 1, 0].map((i) => ({ month: back(i), total: sum('out', back(i)) })),
-      accounts, assets: known.length ? known.reduce((a, x) => a + x.balance, pending?.amount || 0) : null, pending, buyDay: this.d.buyDay,
+      accounts, assets: known.length ? total(known.map((x) => ({ amount: x.balance }))) : null, pending, buyDay: this.d.buyDay,
       planless: this.d.funds.length > 1 && this.d.tx.some((t) => isBuy(t) && this.buyDate(t) >= this.d.funds[0].from && !this.planOf(t)),
       funds: this.d.funds.map((f) => ({ id: f.id, name: f.name, units: this.unitsOf(f), plan: f.plan, nav: f.nav, date: f.date, value: f.nav ? Math.round(this.unitsOf(f) * f.nav / 10000) : null })), fundDate: this.d.funds.reduce((m, f) => (f.date && f.date > m ? f.date : m), ''),
       recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
@@ -1213,8 +1214,8 @@ function draw() {
     ...(D.previous ? [[now ? '先月の同じ日までとくらべて' : '前の月とくらべて', `${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
   bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => { $('q').value = ''; go('list', n); });
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total })));
-  $('accs').replaceChildren(D.assets === null ? none('口座を押して今の残高を入れると、そのあとの入出金を足し引きして出すよ。') : line('合計', D.accounts.some((a) => a.type === 'invest' && a.balance !== null) ? '証券も入ってるよ' : '', yen(D.assets), null, 'sum'),
-    ...D.accounts.map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))), ...(D.pending ? [line('積立で買う予定', `楽天カードで払った分。${md(D.pending.date)}ごろに楽天証券に入るよ`, yen(D.pending.amount))] : []));
+  $('accs').replaceChildren(D.assets === null ? none('口座を押して今の残高を入れると、そのあとの入出金を足し引きして出すよ。') : line('合計', D.accounts.some((a) => a.type === 'invest' && a.balance !== null) ? '証券も入ってるよ。カードの引き落としはまだ引いてないよ' : 'カードの引き落としはまだ引いてないよ', yen(D.assets), null, 'sum'),
+    ...D.accounts.filter((a) => a.type !== 'card' || !a.builtin).map((a) => line(a.name, a.balance === null ? '' : a.type === 'invest' ? `${a.gain === null ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}` : a.type === 'card' ? 'これから引き落とされる分' : `${md(a.date)}の残高から計算`, a.balance === null ? '残高を入れる' : yen(a.balance), () => accForm(a))), ...(D.pending ? [line('積立で買う予定', `楽天カードで払った分。${md(D.pending.date)}ごろに楽天証券に入るよ。合計には入れてないよ`, yen(D.pending.amount))] : []));
 
   keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.filter((a) => a.type !== 'invest').map((a) => [a.id, a.name])]));
   keep($('fc'), options([['', 'すべて'], ...D.categories.map((c) => [c, c]), ['@in', '収入'], ['@move', '振替']]));
@@ -1286,11 +1287,11 @@ function txForm(t) {
 }
 function accForm(a) {
   const card = a?.type === 'card', name = input(a?.name), bal = amountInput(a && a.balance !== null ? (card ? -a.balance : a.balance) : null);
-  const type = el('select', {}, ...options([['bank', '銀行'], ['pay', '電子マネー'], ['card', 'クレジットカード'], ['cash', '現金'], ['invest', '証券']]));
+  const type = el('select', {}, ...options([['bank', '銀行'], ['pay', '電子マネー'], ['cash', '現金'], ['invest', '証券']]));
   const gain = amountInput(a && a.gain !== null ? Math.abs(a.gain) : null), sign = el('select', { ariaLabel: 'プラスかマイナスか' }, ...options([['1', 'プラス'], ['-1', 'マイナス']], a?.gain < 0 ? '-1' : '1')); // iPhoneの数字キーにマイナスがないので選ぶ形
   const gainBox = el('div', { className: 'gain' }, field('今のプラスマイナス', sign), field('その金額(円)', gain));
   (type.onchange = () => { gainBox.hidden = (a ? a.type : type.value) !== 'invest'; })();
-  openForm(a ? a.name : '口座を追加', [field('名前', name), ...(a ? [] : [field('種類', type)]), field(card ? 'まだ引き落とされてない金額(円)' : a ? '今の残高(円)' : '今の残高(カードは、まだ引き落とされてない金額)', bal), gainBox,
+  openForm(a ? a.name : '口座を追加', [field('名前', name), ...(a ? [] : [field('種類', type)]), field(card ? 'まだ引き落とされてない金額(円)' : a ? '今の残高(円)' : '今の残高(円)', bal), gainBox,
     none('ずれたら、ここに正しい金額を入れ直してね。空にすると残高を出さないよ。口座番号や暗証番号は入れないでね。')],
   () => ['/api/account/save', { id: a?.id, name: name.value, type: type.value, balance: bal.value.trim() ? toInt(bal.value) : null, gain: gainBox.hidden || !gain.value.trim() ? null : toInt(gain.value) * Number(sign.value) || 0 }],
   a && !a.builtin && { ask: `${a.name}を消す？記録は残るよ。`, path: '/api/account/delete', data: { id: a.id } });
