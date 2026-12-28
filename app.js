@@ -109,6 +109,8 @@ const isRefund = (t) => t.amount < 0 && t.kind !== 'in';
 const bare = (s) => C.fold(s).replace(/^(paypay|ペイペイ)[*\-\/ ]*/, '').replace(/[(\[【]?(キヤンセル|取り?消し?|返品|返金|ヘンキン)(分|処理)?[)\]】]?/g, '');
 
 // カード積立: 明細に出るのは13〜16日(カードの確認をした日)で、買うのは次の月の1日・8日・12日のどれか(積立を始めた時期で決まる)。休みなら次の営業日
+// その口座が増えた額(減ったらマイナス)
+const flow = (t, id) => (t.dst === id && t.kind !== 'out' ? t.amount : 0) - (t.src === id && t.kind !== 'in' ? t.amount : 0);
 const isBuy = (t) => t.kind === 'move' && t.src === 'card' && t.dst === 'rakutensec';
 function orderDate(date, day) {
   const [y, m] = date.split('-').map(Number), d = new Date(Date.UTC(y, m, day));
@@ -203,7 +205,25 @@ class Ledger {
       for (const b of this.d.buys) if (b.date < ymd(now)) for (const p of b.parts) p.base = this.d.funds.find((f) => f.id === p.fund)?.nav || p.base;
     }
     if (v === null) Object.assign(a, { an_amount: null, an_date: null, an_id: null });
-    else if (ty === 'invest' || v !== this.balance(a, ymd(now))) Object.assign(a, { an_amount: v, an_date: ymd(now), an_id: this.d.nextTx - 1 });
+    else if (ty === 'invest' || v !== this.balance(a, ymd(now))) {
+      Object.assign(a, { an_amount: v, an_date: ymd(now), an_id: this.d.nextTx - 1 });
+      for (const t of this.d.tx) if (t.extra?.[a.id]) t.extra[a.id] = 'done'; // 足した分は、入れ直した残高にもう入っている
+    }
+  }
+  // 証券で、残高を入れた日より前の入出金は「もう残高に入っている」とみて足さない。入っていなかったら、1件ずつ足せる(on=false で戻す)
+  setExtra({ account, id, on }, now = new Date()) {
+    const a = this.d.accounts.find((x) => x.id === account), t = this.get(id);
+    must(a?.type === 'invest' && a.an_amount !== null, '先に今の残高を入れてね');
+    must(flow(t, account) && this.dayFor(a, t) <= ymd(now) && !this.counted(a, t, ymd(now)), 'これはもう残高に入ってるよ');
+    must(!on || !t.extra?.[account], 'これはもう残高に足してあるよ');
+    if (on) t.extra = { ...t.extra, [account]: 'on' }; else if (t.extra) delete t.extra[account];
+  }
+  // カード積立は、明細の日ではなく買った日に足す
+  dayFor(a, t) { return a.id === 'rakutensec' && isBuy(t) ? this.buyDate(t) : t.date; }
+  // 残高を入れたあとの入出金として、残高に数えているか
+  counted(a, t, today) {
+    const day = this.dayFor(a, t); if (day > today) return false;
+    return a.id === 'rakutensec' && isBuy(t) ? day >= a.an_date : day > a.an_date || (day === a.an_date && t.id > a.an_id);
   }
   deleteAccount({ id }) {
     must(!ACCOUNTS.some((a) => a[0] === id), '最初からある口座は消せないよ');
@@ -213,11 +233,8 @@ class Ledger {
   // 残高 = 入れた残高 + それより後の入出金
   balance(a, today) {
     if (a.an_amount === null) return null;
-    const after = this.d.tx.filter((t) => t.date <= today && (t.date > a.an_date || (t.date === a.an_date && t.id > a.an_id)));
-    const sec = a.id === 'rakutensec';
-    // カード積立は、明細の日ではなく買った日に足す
-    const bought = sec ? total(this.d.tx.filter((t) => isBuy(t) && this.buyDate(t) >= a.an_date && this.buyDate(t) <= today)) : 0;
-    return a.an_amount + (sec ? this.fundMove() : 0) + bought + total(after.filter((t) => t.dst === a.id && t.kind !== 'out' && !(sec && isBuy(t)))) - total(after.filter((t) => t.src === a.id && t.kind !== 'in'));
+    const moved = this.d.tx.reduce((n, t) => n + (this.counted(a, t, today) || (t.extra?.[a.id] === 'on' && this.dayFor(a, t) <= today) ? flow(t, a.id) : 0), 0);
+    return a.an_amount + (a.id === 'rakutensec' ? this.fundMove() : 0) + moved;
   }
 
   // ---- 投信 ----
@@ -351,7 +368,7 @@ class Ledger {
       }
       if (balance) {
         const a = accs.find((x) => x.id === balance.account);
-        if (a && (a.an_date === null || balance.date >= a.an_date)) { if (holdings) this.setHoldings(holdings, balance.date); Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER, ...('gain' in balance && { gain: balance.gain }) }); }
+        if (a && (a.an_date === null || balance.date >= a.an_date)) { if (holdings) this.setHoldings(holdings, balance.date); Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER, ...('gain' in balance && { gain: balance.gain }) }); for (const t of this.d.tx) if (t.extra) delete t.extra[a.id]; }
         else out.stale = true; // もっと新しい残高が入っている
       }
       return out;
@@ -515,17 +532,17 @@ class Ledger {
   card({ id }, now = new Date()) { must(this.isCard(id), 'そのカードは見つからないよ'); const c = this.cardUse(id, now); return { ...c, bills: c.bills.map((b) => ({ ...b, items: b.items.map((t) => this.view(t)) })) }; }
   // 口座の入出金。delta=その口座が増えた額(減ったらマイナス)。証券のカード積立は、残高と同じく買った日で出す
   history({ account, limit = 50 }, now = new Date()) {
-    must(this.d.accounts.some((a) => a.id === account), 'その口座は見つからないよ');
+    const a = this.d.accounts.find((x) => x.id === account); must(a, 'その口座は見つからないよ');
     const today = ymd(now), all = [];
     for (const t of this.d.tx) {
-      const delta = (t.dst === account && t.kind !== 'out' ? t.amount : 0) - (t.src === account && t.kind !== 'in' ? t.amount : 0);
-      const date = account === 'rakutensec' && isBuy(t) ? this.buyDate(t) : t.date;
-      if (delta && date <= today) all.push({ t, delta, day: date });
+      const delta = flow(t, account), date = this.dayFor(a, t);
+      // extra: 証券で残高に数えていない分。before=足していない / on=自分で足した / done=足したあとに残高を入れ直した
+      if (delta && date <= today) all.push({ t, delta, day: date, extra: a.type === 'invest' && a.an_amount !== null && !this.counted(a, t, today) ? t.extra?.[account] || 'before' : '' });
     }
     all.sort((a, b) => (a.day === b.day ? b.t.id - a.t.id : a.day < b.day ? 1 : -1));
     const months = {};
     for (const x of all) { const m = months[x.day.slice(0, 7)] ??= { in: 0, out: 0 }; if (x.delta > 0) m.in += x.delta; else m.out -= x.delta; }
-    return { count: all.length, months, items: all.slice(0, Number(limit)).map(({ t, delta, day }) => ({ ...this.view(t), delta, day })) };
+    return { count: all.length, months, items: all.slice(0, Number(limit)).map(({ t, delta, day, extra }) => ({ ...this.view(t), delta, day, extra })) };
   }
   summary(month, now = new Date()) {
     must(validMonth(month), '月がおかしいよ');
@@ -1120,6 +1137,7 @@ const actions = {
   '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
   '/api/account/save': L('saveAccount'), '/api/account/delete': L('deleteAccount'), '/api/rec/save': L('saveRec'), '/api/rec/delete': L('deleteRec'),
   '/api/fund/delete': L('deleteFund'), '/api/prices': updatePrices, '/api/funds': async () => ({ list: await fundList() }),
+  '/api/extra': L('setExtra'),
   '/api/paybank': (b) => change(() => ledger.setPayBank(b)),
   '/api/buyday': async (b) => { await change(() => ledger.setBuyDay(b)); await updatePrices(); },
   '/api/fund/save': async ({ id, code, units, plan }) => { const fund = id ? null : (await fundList()).find((x) => x.code === code); await change(() => ledger.saveFund({ id, fund, units, plan })); await updatePrices(); },
@@ -1330,14 +1348,22 @@ function drawCard(put) {
     ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : t.category, CANCELS[t.cancel], t.memo), yen(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
   put(`${accName(page.card)}の使用分`, yen(-more.total || 0), 'まだ引き落とされてない分。家計簿に入ってる記録から出してるよ。分割やリボも全額で数えるよ', '引き落としの日ごと', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('まだ引き落とされてない分はないよ。')])]);
 }
+// 証券で、残高に足していない(足した)分の下に出す行
+function extraRow(a, t) {
+  const plus = t.delta > 0, set = (on) => act('/api/extra', { account: a.id, id: t.id, on });
+  const [text, label, on] = { before: ['残高に入れてない', plus ? '残高に足す' : '残高から引く', true], on: [plus ? '残高に足したよ' : '残高から引いたよ', '戻す', false], done: ['入れ直した残高に入ってるよ', '', false] }[t.extra];
+  return el('p', { className: 'extra' }, el('span', { textContent: text }), ...(label ? [el('button', { type: 'button', textContent: label, ariaLabel: `${md(t.day)} ${yen(Math.abs(t.delta))} ${label}`, onclick: () => set(on) })] : []));
+}
 function drawAcc(put) {
   const a = D.accounts.find((x) => x.id === page.acc), rows = []; let mo = '';
   $('pEdit').textContent = a.balance === null ? '残高を入れる' : '残高を直す'; $('pEdit').onclick = () => accForm(a);
+  if (more.items.some((t) => t.extra === 'before')) rows.push(none(`${md(a.date)}の残高より前の分は、もうその残高に入ってるとみて足してないよ。入ってなかったら、その記録の「残高に足す」を押してね。もう投信や株を買うのに使った分は、足すと二重になるよ。`));
   for (const t of more.items) {
     if (t.day.slice(0, 7) !== mo) { mo = t.day.slice(0, 7); const s = more.months[mo]; rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: `入 ${yen(s.in)}・出 ${yen(s.out)}` }))); }
     const other = accName(t.src === a.id ? t.dst : t.src);
     const what = t.kind === 'move' ? (other ? `${other}${t.delta < 0 ? 'へ' : 'から'}` : '振替') : t.category;
     rows.push(line(shop(t), small(md(t.day), what, CANCELS[t.cancel], t.memo), signed(t.delta), () => txForm(t), t.delta > 0 ? 'plus' : ''));
+    if (t.extra) rows.push(extraRow(a, t));
   }
   if (!rows.length) rows.push(none(`入出金はまだないよ。${['rakuten', 'yucho', 'paypay'].includes(a.id) ? '「取込・設定」でCSVを入れると出るよ。' : ''}`));
   if (more.count > more.items.length) rows.push(el('button', { type: 'button', textContent: `もっと見る(あと${more.count - more.items.length}件)`, onclick: () => { accLimit += 100; load(true); } }));
