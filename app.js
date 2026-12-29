@@ -852,10 +852,11 @@ class Ledger {
   }
   own(t) { const o = t.cancels ? this.d.tx.find((x) => x.id === t.cancels) : null; return own({ get: () => o })(t); }
   sorted() { return [...this.d.tx].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1)); }
-  search({ q = '', category = '', month = '' }) {
+  // noBill: カードの引き落とし(銀行→カード)を出さない。使った分はもう出ているため。「振替」でしぼったときは出す
+  search({ q = '', category = '', month = '', noBill = '' }) {
     must(!month || validMonth(month), '月がおかしいよ');
     const k = C.norm(q);
-    const l = this.sorted().filter((t) => (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
+    const l = this.sorted().filter((t) => !(noBill && category !== '@move' && t.kind === 'move' && this.isCard(t.dst)) && (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
       && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && (category.endsWith('/') ? t.category === category.slice(0, -1) : t.category === category || C.big(t.category) === category))));
     return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
@@ -1692,7 +1693,7 @@ async function act(path, data) {
   $('error').hidden = true;
   try { const v = await api(path, data); await load(true); return v; } catch (e) { fail(e); return null; }
 }
-const query = () => new URLSearchParams({ month, q: $('q').value, category: $('fc').value });
+const query = () => new URLSearchParams({ month, q: $('q').value, category: $('fc').value, noBill: 1 });
 async function load(force) {
   if (!K.isOpen()) return;
   // 選んでる最中や入力画面を開いてる間は、画面を勝手に変えない
