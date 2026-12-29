@@ -1783,7 +1783,7 @@ function draw() {
   if (document.activeElement !== $('buyDay')) $('buyDay').replaceChildren(...dayOpts()); $('planless').hidden = !D.planless;
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), funds = D.funds.filter((f) => !(auto && f.guess));
   $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
-  $('catset').replaceChildren(...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => { const r = c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return r; }));
+  $('catset').replaceChildren(...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => { const r = c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return c === '未分類' || D.locked.includes(c) ? r : swipe(r, () => confirm(catAsk(c)) && act('/api/category/delete', { name: c })); }));
   $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
@@ -1968,16 +1968,17 @@ function recForm(r) {
     r && { ask: `${r.name}を削除する？もう記録した分は残るよ。`, path: '/api/rec/delete', data: { id: r.id } });
 }
 // 大カテゴリの画面。小カテゴリを足す・直す・消すのもここから
+const catAsk = (c) => { const used = Object.entries(D.uses).reduce((n, [k, v]) => (k.split('/')[0] === c ? n + v : n), 0); return `「${c}」を小カテゴリごと削除する？${used ? `\n買い物の記録${used}件は消えないで、「未分類」に入るよ。` : ''}`; };
 function catForm(c) {
-  const used = Object.entries(D.uses).reduce((n, [k, v]) => (k.split('/')[0] === c ? n + v : n), 0);
   const lock = D.locked.includes(c), name = input(c, { disabled: lock }), box = el('div', { className: 'subs' }), list = el('div'), err = el('p', { className: 'bad', role: 'alert' });
   // 小カテゴリは、この画面のまま足す・消す・並べかえる
   const run = async (path, data) => { err.textContent = ''; try { await api(path, data); await load(true); } catch (e) { err.textContent = e.message; return false; } finally { draw(); } return true; };
   const draw = () => list.replaceChildren(...(D.subs[c] || []).map((s) => {
+    const del = () => confirm(`「${s}」を削除する？${D.uses[`${c}/${s}`] ? `\n買い物の記録${D.uses[`${c}/${s}`]}件は消えないで、「${c}」に入るよ。` : ''}`) && run('/api/category/delete', { name: `${c}/${s}` });
     const r = el('div', { className: 'line' }, el('span', { textContent: s }), el('span', { className: 'btns' },
       ...(D.fixedSubs.includes(`${c}/${s}`) ? [] : [el('button', { type: 'button', textContent: '直す', ariaLabel: `${s}を直す`, onclick: () => subForm(c, s) })]),
-      el('button', { type: 'button', className: 'del', textContent: '削除', ariaLabel: `${s}を削除`, onclick: () => confirm(`「${s}」を削除する？${D.uses[`${c}/${s}`] ? `\n買い物の記録${D.uses[`${c}/${s}`]}件は消えないで、「${c}」に入るよ。` : ''}`) && run('/api/category/delete', { name: `${c}/${s}` }) })));
-    r.dataset.sort = s; return r;
+      el('button', { type: 'button', className: 'del', textContent: '削除', ariaLabel: `${s}を削除`, onclick: () => del() })));
+    r.dataset.sort = s; return swipe(r, del);
   }));
   const add = input('', { placeholder: '新しい小カテゴリ', ariaLabel: '新しい小カテゴリ', maxLength: 20 });
   const put = async () => { if (!add.value.trim()) { add.focus(); return; } add.focus(); if (await run('/api/category/save', { parent: c, name: add.value })) add.value = ''; };
@@ -1987,7 +1988,7 @@ function catForm(c) {
     box.append(el('b', { textContent: '小カテゴリ' }), list, el('div', { className: 'addrow' }, add, el('button', { type: 'button', textContent: '追加', onclick: put })), err);
   }
   openForm(c || '大カテゴリを追加', [field('名前', name), ...(lock ? [none('ここは計算で使うから、名前は変えられないよ。')] : []), ...(c ? [box] : [])],
-    () => (add.value.trim() ? ['/api/category/save', { parent: c, name: add.value }] : ['/api/category/save', { old: c, name: name.value }]), c && !lock && { ask: `「${c}」を小カテゴリごと削除する？${used ? `\n買い物の記録${used}件は消えないで、「未分類」に入るよ。` : ''}`, path: '/api/category/delete', data: { name: c } }, null,
+    () => (add.value.trim() ? ['/api/category/save', { parent: c, name: add.value }] : ['/api/category/save', { old: c, name: name.value }]), c && !lock && { ask: catAsk(c), path: '/api/category/delete', data: { name: c } }, null,
     c ? null : () => catForm(name.value.trim())); // 足したら、そのまま小カテゴリを足せるようにする
 }
 function subForm(c, s) {
@@ -2035,6 +2036,27 @@ function sortable(box, done) {
   box.addEventListener('touchmove', (e) => { if (d) e.preventDefault(); }, { passive: false }); // 動かしてる間は、画面を流さない
   box.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-sort]')) e.preventDefault(); });
 }
+// 右にスワイプしたら消す。離す前に戻せばやめられる
+const swipes = new WeakMap(), swipe = (r, del) => { r.classList.add('swipe'); swipes.set(r, del); return r; };
+let sw = null;
+document.addEventListener('pointerdown', (e) => {
+  const r = e.target.closest?.('.swipe'); if (!r || e.button || !e.isPrimary || sw?.on) return;
+  sw = { r, id: e.pointerId, x: e.clientX, y: e.clientY, on: false, go: false };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!sw || e.pointerId !== sw.id) return; const dx = e.clientX - sw.x, dy = Math.abs(e.clientY - sw.y);
+  if (!sw.on) { if (dragging || dy > 10 || dx < -10) { sw = null; return; } if (dx < 12 || dx < dy * 1.5) return; sw.on = true; sw.r.classList.add('swiping'); }
+  const x = Math.max(0, dx - 12); sw.go = x > 90; sw.r.classList.toggle('far', sw.go); sw.r.style.transform = `translateX(${x}px)`;
+});
+const swipeEnd = (ok) => (e) => {
+  if (!sw || e.pointerId !== sw.id) return; const { r, on, go } = sw; sw = null; if (!on) return;
+  const stop = (x) => { x.preventDefault(); x.stopPropagation(); }; document.addEventListener('click', stop, { capture: true, once: true }); // 離したときに開かないように
+  setTimeout(() => {
+    document.removeEventListener('click', stop, true); if (ok && go) swipes.get(r)();
+    r.classList.remove('far'); r.classList.add('home'); r.style.transform = ''; setTimeout(() => r.classList.remove('swiping', 'home'), 260);
+  }, 30);
+};
+document.addEventListener('pointerup', swipeEnd(true)); document.addEventListener('pointercancel', swipeEnd(false));
 sortable($('catset'), (list) => act('/api/category/sort', { list: [...list, ...D.categories.filter((c) => c !== '未分類' && !list.includes(c))] })); // 出していない分類は後ろに
 
 // ---- 操作 ----
