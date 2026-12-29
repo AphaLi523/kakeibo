@@ -51,12 +51,13 @@
 
   <div id="v-home" class="grid">
     <form id="quick" class="wide" aria-label="入力する">
-      <div class="pill" id="qKind"><button type="button" data-kind="out">支出</button><button type="button" data-kind="in">収入</button></div>
+      <div class="pill" id="qKind"><button type="button" data-kind="out">支出</button><button type="button" data-kind="in">収入</button><button type="button" data-kind="move">振替</button></div>
       <div class="qrow"><label for="date">日付</label><button type="button" id="dPrev" class="step" aria-label="前の日">‹</button><span class="dbox"><b id="dText" aria-hidden="true"></b><input id="date" type="date"></span><button type="button" id="dNext" class="step" aria-label="次の日">›</button></div>
       <div class="qrow"><label for="qName">メモ</label><input id="qName" class="plain" autocomplete="off" placeholder="お店・内容(なくてもいいよ)"></div>
       <div class="qrow"><label for="amount" id="qLabel">支出</label><input id="amount" inputmode="numeric" autocomplete="off" placeholder="0"><span>円</span></div>
       <div class="qrow"><label for="quickSrc" id="qSrcLabel">払い方</label><select id="quickSrc" class="plain"></select></div>
-      <div class="qrow"><span class="ql" id="qCatLabel">分類</span><button type="button" id="qCatBtn" aria-haspopup="dialog" aria-labelledby="qCatLabel qCatText"><span id="qCatIcon"></span><b id="qCatText"></b><span class="go" aria-hidden="true">›</span></button></div>
+      <div class="qrow" id="qDstRow" hidden><label for="quickDst">へ</label><select id="quickDst" class="plain"></select></div>
+      <div class="qrow" id="qCatRow"><span class="ql" id="qCatLabel">分類</span><button type="button" id="qCatBtn" aria-haspopup="dialog" aria-labelledby="qCatLabel qCatText"><span id="qCatIcon"></span><b id="qCatText"></b><span class="go" aria-hidden="true">›</span></button></div>
       <div id="qSplit"></div>
       <div class="send"><p id="qMsg" role="status"></p><button class="pri" id="qSend">支出を入力する</button></div></form>
   </div>
@@ -83,7 +84,7 @@
     <section><div class="hd"><h2>分類</h2><button id="addCat">追加</button></div><p class="note">押すと中を直せるよ。長押しで並べかえ、左にスワイプで削除。</p><div id="catset"></div></section>
     <section><h2>バックアップ</h2><p class="note">家計簿はこの端末の中だけにあるよ。なくしたときのために、たまに書き出してね。合言葉がないと開けない形で出るよ。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></section>
     <section class="wide"><h2>覚えたお店</h2><div id="rules"></div></section>
-    <p class="note wide">アプリの版: a4c6</p>
+    <p class="note wide">アプリの版: 8ee8</p>
   </div>
 </main>
 <nav class="dock" aria-label="画面">

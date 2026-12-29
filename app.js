@@ -313,6 +313,9 @@ class Ledger {
     for (const t of data.tx) if (!t.fixed && isTsumitate(t)) Object.assign(t, { kind: 'move', dst: 'rakutensec', category: '' }); // 前に支出で入った分も直す(手で直した記録はそのまま)
     data.funds ??= []; data.buys ??= []; data.lots ??= []; data.buyDay ??= null; data.tsumi ??= TSUMI[0].name; data.dayUsed ??= 12; data.spots ??= []; data.nextSpot ??= 1; if (typeof data.payBank !== 'object' || !data.payBank) data.payBank = {}; // 前の版は全部のカードで1つだったので、カードごとの初めの口座から選び直す
     for (const f of data.funds) { f.from ??= data.accounts.find((a) => a.id === 'rakutensec').an_date || ymd(new Date()); f.plan ??= null; }
+    for (const t of data.tx.filter((x) => x.ev === EV.paypay && /ポイント運用/.test(String(x.merchant || '').normalize('NFKC')))) { // ポイントは数えない。前の版で入った分は消す(手で入れた記録は残す)
+      data.tx = data.tx.filter((x) => x !== t); for (const x of data.tx) for (const k of ['maybe_same', 'cancels', 'back']) if (x[k] === t.id) x[k] = null;
+    }
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
     if (data.cats !== 2) this.renewCats(data);
     data.moves ??= []; this.bankMoves(); this.joinMoves();
@@ -334,9 +337,11 @@ class Ledger {
       const n = String(t.merchant || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(), atm = /^カード( |$)/.test(n);
       if (atm && t.kind === 'in' && t.dst === 'yucho') Object.assign(t, { kind: 'move', src: 'cash', category: '' });
       if (t.kind === 'out' && t.src === 'paypay' && t.ev & EV.paypay && t.amount > 0 && C.bankOf(t.merchant) !== null) Object.assign(t, { kind: 'move', dst: C.bankOf(t.merchant), category: '' }); // PayPayから銀行に戻した分
+      const told = t.kind === 'out' && t.src && t.amount > 0 && this.moveTo(learned.get(C.shopKey(t.merchant)), t.src);
+      if (told) { Object.assign(t, { kind: 'move', dst: told, category: '' }); continue; }
       if (t.kind !== 'out' || !banks.has(t.src) || t.amount <= 0) continue;
-      const to = learned.get(C.shopKey(t.merchant)) || (atm && t.src === 'yucho' ? 'cash' : ''), m = n.replace(/ /g, '');
-      const dst = to === 'cash' ? 'cash' : /(楽天|ラクテン)カ[^ァ-ヶ]ド/.test(m) ? 'card' : /(paypay|ペイペイ|ワイジェイ|ワイジエイ|yj|yahoo!?(japan)?|ヤフー|ヤフ-)カ[^ァ-ヶ]ド/.test(m) ? 'paypaycard' : to === 'bill' ? ['card', 'paypaycard'].find((c) => this.payBank(c)?.id === t.src) || 'card' : split && !/デビット/.test(m) && /paypay|ペイペイ/.test(m) ? 'paypay' : '';
+      const to = (atm && t.src === 'yucho' ? 'cash' : ''), m = n.replace(/ /g, '');
+      const dst = to === 'cash' ? 'cash' : /(楽天|ラクテン)カ[^ァ-ヶ]ド/.test(m) ? 'card' : /(paypay|ペイペイ|ワイジェイ|ワイジエイ|yj|yahoo!?(japan)?|ヤフー|ヤフ-)カ[^ァ-ヶ]ド/.test(m) ? 'paypaycard' : split && !/デビット/.test(m) && /paypay|ペイペイ/.test(m) ? 'paypay' : '';
       if (dst) Object.assign(t, { kind: 'move', dst, category: '' });
     }
   }
@@ -392,10 +397,16 @@ class Ledger {
     const all = t.parts.map((p) => p.id), back = t.parts.map((p) => ({ ...p, maybe_same: null, apart: [...(p.apart || []), ...all.filter((x) => x !== p.id)] }));
     this.d.tx = this.d.tx.flatMap((x) => (x === t ? back : x.feeOf === id ? [] : [x])); this.pair();
   }
-  // お店の名前で「これはカードの引き落とし / 現金の引き出し」と覚える
+  // 覚えた行き先('bill'=カードの引き落とし、ほかは口座の番号)を口座にする。銀行と電子マネーから出たお金だけ
+  moveTo(to, src) {
+    const a = this.d.accounts, from = a.find((x) => x.id === src); if (!to || !from || !['bank', 'pay'].includes(from.type) || to === src) return '';
+    return to === 'bill' ? (from.type === 'bank' ? ['card', 'paypaycard'].find((c) => this.payBank(c)?.id === src) || 'card' : '') : a.some((x) => x.id === to) ? to : '';
+  }
+  // お店の名前で「これは振替」と行き先を覚える
   setMove({ id, to }) {
-    const t = this.get(id), key = C.shopKey(t.merchant); must(['bill', 'cash'].includes(to) && key && t.kind === 'out', 'この記録は変えられないよ');
-    this.forgetMove({ key }); this.d.moves.push({ key, name: t.merchant, to }); this.bankMoves(); this.joinMoves();
+    const t = this.get(id), key = C.shopKey(t.merchant), dst = this.moveTo(to, t.src); must(dst && t.kind === 'out' && t.amount > 0 && !t.lent, 'この記録は振替にできないよ');
+    if (key) { this.forget({ merchant: key }); this.forgetMove({ key }); this.d.moves.push({ key, name: t.merchant, to }); }
+    Object.assign(t, { kind: 'move', dst, category: '', fixed: 1 }); this.bankMoves(); this.joinMoves();
   }
   forgetMove({ key }) { this.d.moves = this.d.moves.filter((m) => m.key !== key); }
   firstTime(key) { if (this.seen.has(key)) return false; this.seen.add(key); return true; }
@@ -517,7 +528,7 @@ class Ledger {
   }
   deleteAccount({ id }) {
     must(!ACCOUNTS.some((a) => a[0] === id), '最初からある口座は消せないよ');
-    this.d.accounts = this.d.accounts.filter((a) => a.id !== id);
+    this.d.accounts = this.d.accounts.filter((a) => a.id !== id); this.d.moves = this.d.moves.filter((m) => m.to !== id);
     for (const x of [...this.d.tx, ...this.d.recs]) { if (x.src === id) x.src = ''; if (x.dst === id) x.dst = ''; }
   }
   // 残高 = 入れた残高 + それより後の入出金
@@ -1002,7 +1013,7 @@ class Ledger {
   unknown() {
     const m = new Map();
     for (const t of this.sorted()) if (t.kind === 'out' && t.category === '未分類' && !t.fixed && C.shopKey(t.merchant)) {
-      const k = C.shopKey(t.merchant), x = m.get(k) || m.set(k, { id: t.id, name: t.merchant, count: 0, total: 0 }).get(k); x.count++; x.total += t.amount; if (this.d.accounts.some((a) => a.id === t.src && a.type === 'bank')) x.bank = t.id;
+      const k = C.shopKey(t.merchant), x = m.get(k) || m.set(k, { id: t.id, name: t.merchant, count: 0, total: 0 }).get(k); x.count++; x.total += t.amount; if (!x.from && this.moveTo('cash', t.src)) Object.assign(x, { bank: t.id, from: t.src });
     }
     return [...m.values()].sort((a, b) => b.count - a.count || b.total - a.total);
   }
@@ -1812,6 +1823,8 @@ const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts);
 const catName = (c) => { const [b, s] = c.split('/'); return s === undefined ? b : s ? `${b} › ${s}` : `${b}(小カテゴリなし)`; };
 const subName = (c) => { const [b, s] = c.split('/'); return s === 'その他' || D.categories.includes(s) || D.categories.filter((x) => D.subs[x].includes(s)).length > 1 ? `${s}(${b})` : s; };
 // 引き出しやカードの引き落としは支出ではないので、選ぶところには出さない。設定としぼりこみでは、その分類の記録があるときだけ出す
+const moveOf = (t) => (t.kind === 'out' && t.amount > 0 && !t.lent && ['bank', 'pay'].includes(D.accounts.find((a) => a.id === t.src)?.type) ? { id: t.id, src: t.src } : null); // 振替にできる記録
+const moveName = (to) => (to === 'bill' ? 'カードの引き落とし' : to === 'cash' ? '現金の引き出し' : `${accName(to)}へ`);
 const MOVES = '現金・カード', canPick = (c, value) => c !== MOVES || (value || '').split('/')[0] === c;
 const catOptions = (value) => D.categories.filter((c) => value === undefined ? c !== MOVES || D.movesUsed : canPick(c, value)).map((c) => (D.subs[c].length ? el('optgroup', { label: c }, ...options([[c, c], ...D.subs[c].map((s) => [`${c}/${s}`, subName(`${c}/${s}`)])], value)) : options([[c, c]], value)[0]));
 const none = (t) => el('p', { className: 'note', textContent: t });
@@ -1874,7 +1887,7 @@ function draw() {
   drawQuick();
   keep($('fc'), [...options([['', 'すべて']]), ...catOptions(), ...options([['@in', '収入'], ['@move', '振替']])]);
   $('shopBox').hidden = view !== 'flow' || !D.unknown.length;
-  $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('button', { type: 'button', className: 'choose', ariaLabel: `${s.name}の分類を選ぶ`, ariaHasPopup: 'dialog', textContent: '選んでね ›', onclick: () => openCats({ title: s.name, bank: s.bank, done: (category) => act('/api/category', { id: s.id, category }) }) });
+  $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('button', { type: 'button', className: 'choose', ariaLabel: `${s.name}の分類を選ぶ`, ariaHasPopup: 'dialog', textContent: '選んでね ›', onclick: () => openCats({ title: s.name, move: s.from && { id: s.bank, src: s.from }, done: (category) => act('/api/category', { id: s.id, category }) }) });
     return el('div', { className: 'line' }, el('button', { type: 'button', className: 'peek', ariaLabel: `${s.name}の履歴を見る`, onclick: () => open({ shop: s.name }) }, el('span', { textContent: s.name }), el('small', { textContent: `${s.count}件・${yen(s.total)} ›` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
   $('sameBox').hidden = view !== 'flow' || !D.same.length;
   $('same').replaceChildren(...D.same.map((t) => el('li', {},
@@ -1887,7 +1900,7 @@ function draw() {
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), funds = D.funds.filter((f) => !(auto && f.guess));
   $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
   $('catset').replaceChildren(...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => { const r = c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return c === '未分類' || D.locked.includes(c) ? r : swipe(r, () => confirm(catAsk(c)) && act('/api/category/delete', { name: c })); }));
-  $('rules').replaceChildren(...D.moves.map((m) => el('div', { className: 'line' }, el('span', { textContent: `${m.name} → ${m.to === 'cash' ? '現金の引き出し' : 'カードの引き落とし'}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/move/forget', { key: m.key }) }))), ...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : D.moves.length ? [] : [none('分類を直すと、ここに覚えるよ。')]));
+  $('rules').replaceChildren(...D.moves.map((m) => el('div', { className: 'line' }, el('span', { textContent: `${m.name} → ${moveName(m.to)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/move/forget', { key: m.key }) }))), ...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : D.moves.length ? [] : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
 // 画面を切りかえる。iPhoneの「戻る」の動きでも帰れるように、ブラウザの履歴に1つずつ足す(y=戻ったときの位置)
@@ -1960,7 +1973,7 @@ function drawFund(put) {
 }
 function drawShop(put) {
   const rows = [], t0 = more.items.find((t) => t.category === '未分類') || more.items[0]; let mo = '';
-  $('pEdit').hidden = !t0; $('pEdit').textContent = '分類を選ぶ'; $('pEdit').onclick = () => openCats({ value: t0.category, title: page.shop, bank: D.unknown.find((s) => s.id === t0.id)?.bank, done: (category) => act('/api/category', { id: t0.id, category }) });
+  $('pEdit').hidden = !t0; $('pEdit').textContent = '分類を選ぶ'; $('pEdit').onclick = () => openCats({ value: t0.category, title: page.shop, move: moveOf(t0), done: (category) => act('/api/category', { id: t0.id, category }) });
   for (const t of more.items) {
     if (t.date.slice(0, 7) !== mo) { mo = t.date.slice(0, 7); rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: yen(more.months[mo]) }))); }
     rows.push(txSwipe(t, line(shop(t), small(md(t.date), catName(t.category), accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t))));
@@ -1993,7 +2006,7 @@ function drawList({ count, items }) {
     const cat = el('td');
     if (t.kind === 'out') {
       // 1件ずつに選択欄を入れると、項目が何万個にもなって重いので、押したときだけ分類の画面を出す
-      cat.append(el('button', { type: 'button', className: 'choose', ariaLabel: `${shop(t)}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', textContent: catName(t.category), onclick: () => openCats({ value: t.category, title: shop(t), done: (category) => act('/api/category', { id: t.id, category }) }) }));
+      cat.append(el('button', { type: 'button', className: 'choose', ariaLabel: `${shop(t)}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', textContent: catName(t.category), onclick: () => openCats({ value: t.category, title: shop(t), move: moveOf(t), done: (category) => act('/api/category', { id: t.id, category }) }) }));
       if (t.category === '未分類') cat.append(' ', el('button', { textContent: '食費にする', onclick: () => act('/api/category', { id: t.id, category: '食費' }) }));
     } else cat.textContent = t.kind === 'in' ? t.category : '振替';
     const where = t.kind === 'move' ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
@@ -2206,12 +2219,13 @@ function backForm(t) {
 let qKind = 'out', qCat = '食費', qTimer = 0, qSrcOf = '';
 const qSay = (t, bad) => { clearTimeout(qTimer); $('qMsg').textContent = t; $('qMsg').className = bad ? 'bad' : ''; if (t) qTimer = setTimeout(() => { $('qMsg').textContent = ''; }, bad ? 6000 : 3000); };
 function drawQuick() {
-  const out = qKind === 'out', list = out ? D.categories.filter((c) => c !== '未分類') : D.income, [b, s] = qCat.split('/');
+  const out = qKind === 'out', mv = qKind === 'move', list = out ? D.categories.filter((c) => c !== '未分類') : D.income, [b, s] = qCat.split('/');
   if (!list.includes(b)) qCat = list[0]; else if (s && !D.subs[b].includes(s)) qCat = b;
   document.querySelectorAll('#qKind button').forEach((x) => { x.ariaPressed = String(x.dataset.kind === qKind); });
-  $('qSplit').hidden = !out; $('qLabel').textContent = out ? '支出' : '収入'; $('qSrcLabel').textContent = out ? '払い方' : '入り先'; $('qSend').textContent = out ? '支出を入力する' : '収入を入力する';
-  const ways = ['cash', 'pay'].flatMap((type) => D.accounts.filter((a) => a.type === type)); // カードや銀行の分はメールとCSVから入るので、ここには出さない(「くわしく入力」では選べる)
-  keep($('quickSrc'), options([...(out && ways.length ? [] : [['', '選ばない']]), ...ways.map((a) => [a.id, a.name])]));
+  $('qSplit').hidden = !out; $('qDstRow').hidden = !mv; $('qCatRow').hidden = mv; $('qLabel').textContent = mv ? '金額' : out ? '支出' : '収入'; $('qSrcLabel').textContent = mv ? 'から' : out ? '払い方' : '入り先'; $('qSend').textContent = `${mv ? '振替' : out ? '支出' : '収入'}を入力する`;
+  const ways = (mv ? ['bank', 'pay', 'cash', 'invest'] : ['cash', 'pay']).flatMap((type) => D.accounts.filter((a) => a.type === type)); // カードや銀行の分はメールとCSVから入るので、ここには出さない(「くわしく入力」では選べる)
+  keep($('quickSrc'), options([...(out && ways.length ? [] : [['', mv ? '選んでね' : '選ばない']]), ...ways.map((a) => [a.id, a.name])]));
+  if (mv) keep($('quickDst'), options([['', '選んでね'], ...ways.map((a) => [a.id, a.name])]));
   if (qSrcOf !== qKind) { qSrcOf = qKind; $('quickSrc').value = out ? cashId() : ''; } // 最初と、支出⇔収入を切りかえたとき
   $('qCatIcon').replaceChildren(icon(qCat.split('/')[0])); $('qCatText').textContent = qCat.replace('/', ' › '); drawDate();
 }
@@ -2238,10 +2252,12 @@ function drawCats(top) {
     setTimeout(closeCats, still.matches ? 0 : 130); // 選んだ枠が見えてから閉じる
   };
   const tile = (name, text, on, onclick) => el('button', { type: 'button', className: 'tile', ariaPressed: String(on), onclick }, icon(name), el('span', { textContent: text }));
-  $('catBack').hidden = !top; $('catTitle').textContent = top || ask.title || '分類を選ぶ';
-  $('catTiles').replaceChildren(...(top
+  $('catBack').hidden = !top; $('catTitle').textContent = top === '@move' ? 'どこへ移した？' : top || ask.title || '分類を選ぶ';
+  // 銀行や電子マネーから出たお金は、支出に数えない振替としても選べる
+  const { move } = ask, moves = () => [...(D.accounts.find((a) => a.id === move.src)?.type === 'bank' ? ['bill'] : []), ...D.accounts.filter((a) => a.type !== 'card' && a.id !== move.src).map((a) => a.id)].map((to) => tile(MOVES, moveName(to), false, (e) => { ask.done &&= () => act('/api/move', { id: move.id, to }); pick('')(e); }));
+  $('catTiles').replaceChildren(...(top === '@move' ? moves() : top
     ? D.subs[top].map((x) => tile(top, x, b === top && s === x, pick(`${top}/${x}`)))
-    : (out ? D.categories.filter((c) => c !== '未分類' && canPick(c, ask.value)) : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => slideCats(c) : pick(c)))), ...(!top && ask.bank ? [['bill', 'カードの引き落とし'], ['cash', '現金の引き出し']].map(([to, n]) => { const id = ask.bank; return tile(MOVES, n, false, (e) => { ask.done &&= () => act('/api/move', { id, to }); pick('')(e); }); }) : [])); // 銀行から出たお金だけ、支出に数えないものとして選べる
+    : (out ? D.categories.filter((c) => c !== '未分類' && canPick(c, ask.value)) : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => slideCats(c) : pick(c)))), ...(!top && move ? [tile(MOVES, '振替', false, () => slideCats('@move'))] : []));
   $('catDlg').scrollTop = 0; if ($('catDlg').open) $('catTitle').focus();
 }
 $('qCatBtn').onclick = () => openCats({ value: qCat, income: qKind === 'in', done: (c) => { qCat = c; drawQuick(); } });
@@ -2257,11 +2273,13 @@ document.querySelectorAll('#qKind button').forEach((x) => { x.onclick = () => { 
 $('quick').onsubmit = async (e) => {
   e.preventDefault(); const amount = toInt($('amount').value), out = qKind === 'out', acc = $('quickSrc').value;
   if (!amount) { qSay('先に金額を入れてね', true); $('amount').focus(); return; }
+  const mv = qKind === 'move', to = $('quickDst').value;
+  if (mv && (!acc || !to || acc === to)) { qSay(acc && acc === to ? '「から」と「へ」に別の口座を選んでね' : '「から」と「へ」を選んでね', true); $(acc ? 'quickDst' : 'quickSrc').focus(); return; }
   $('qSend').disabled = true;
   try {
-    const ok = await act('/api/add', { kind: qKind, amount, merchant: $('qName').value, category: qCat, src: out ? acc : '', dst: out ? '' : acc, date: $('date').value, ...(out && qSplit.value()) });
+    const ok = await act('/api/add', { kind: qKind, amount, merchant: $('qName').value, category: mv ? '' : qCat, src: out || mv ? acc : '', dst: mv ? to : out ? '' : acc, date: $('date').value, ...(out && qSplit.value()) });
     if (!ok) { qSay($('error').textContent, true); return; }
-    qSay(`${qCat.split('/').pop()} ${yen(amount)}を入れたよ`); $('amount').value = $('qName').value = ''; qSplit.reset(); $('quickSrc').value = out ? cashId() : ''; $('date').value = D.today; drawDate(); document.activeElement?.blur();
+    qSay(`${mv ? '振替' : qCat.split('/').pop()} ${yen(amount)}を入れたよ`); $('amount').value = $('qName').value = ''; qSplit.reset(); $('quickSrc').value = out ? cashId() : ''; $('quickDst').value = ''; $('date').value = D.today; drawDate(); document.activeElement?.blur();
   } finally { $('qSend').disabled = false; }
 };
 $('settings').onsubmit = async (e) => {
