@@ -108,7 +108,8 @@ const CANCEL = /キャンセル|キヤンセル|取り?消し?|返品|返金|ヘ
 const isRefund = (t) => t.amount < 0 && t.kind !== 'in';
 const bare = (s) => C.fold(s).replace(/^(paypay|ペイペイ)[*\-\/ ]*/, '').replace(/[(\[【]?(キヤンセル|取り?消し?|返品|返金|ヘンキン)(分|処理)?[)\]】]?/g, '');
 
-// カード積立: 明細に出るのは13〜16日(カードの確認をした日)で、買うのは次の月の1日・8日・12日のどれか(積立を始めた時期で決まる)。休みなら次の営業日
+// カード積立: 明細に出るのは13〜16日(カードの確認をした日)で、買うのは次の月(カードの引き落としの27日と同じ月)の1日・8日・12日のどれか。
+// どの日かは積立を始めた時期で決まり、明細の日付は同じなので、明細だけでは見分けられない。休みなら次の営業日。公式の日程表(2025年10月〜2026年12月)と全部合うのを確認ずみ
 // その口座が増えた額(減ったらマイナス)
 const flow = (t, id) => (t.dst === id && t.kind !== 'out' ? t.amount : 0) - (t.src === id && t.kind !== 'in' ? t.amount : 0);
 const isBuy = (t) => t.kind === 'move' && t.src === 'card' && t.dst === 'rakutensec';
@@ -117,7 +118,7 @@ const TSUMI = [{ name: '楽天・プラス・S&P500インデックス・ファ�
   { name: 'eMAXIS Slim 全世界株式(オール・カントリー)', code: '0331418A' }, { name: '三菱UFJ 純金ファンド(ファインゴールド)', code: '03311112' }];
 function orderDate(date, day) {
   const [y, m] = date.split('-').map(Number), d = new Date(Date.UTC(y, m, day));
-  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() + 1); // 祝日は、値段のある日を探すときにずれる
+  while ([0, 6].includes(d.getUTCDay()) || (d.getUTCMonth() === 0 && d.getUTCDate() <= 3)) d.setUTCDate(d.getUTCDate() + 1); // 土日と正月。祝日は、値段のある日を探すときにずれる
   return d.toISOString().slice(0, 10);
 }
 
@@ -145,7 +146,7 @@ class Ledger {
       data.accounts.splice(i < 0 ? data.accounts.length : i, 0, { id: 'rakutensec', name: data.accounts.some((a) => a.name === '楽天証券') ? '楽天証券(CSV)' : '楽天証券', type: 'invest', an_amount: null, an_date: null, an_id: null });
     }
     for (const t of data.tx) if (!t.fixed && isTsumitate(t)) Object.assign(t, { kind: 'move', dst: 'rakutensec', category: '' }); // 前に支出で入った分も直す(手で直した記録はそのまま)
-    data.funds ??= []; data.buys ??= []; data.lots ??= []; data.buyDay ??= null; data.tsumi ??= TSUMI[0].name; if (typeof data.payBank !== 'object' || !data.payBank) data.payBank = {}; // 前の版は全部のカードで1つだったので、カードごとの初めの口座から選び直す
+    data.funds ??= []; data.buys ??= []; data.lots ??= []; data.buyDay ??= null; data.tsumi ??= TSUMI[0].name; data.dayUsed ??= 12; if (typeof data.payBank !== 'object' || !data.payBank) data.payBank = {}; // 前の版は全部のカードで1つだったので、カードごとの初めの口座から選び直す
     for (const f of data.funds) { f.from ??= data.accounts.find((a) => a.id === 'rakutensec').an_date || ymd(new Date()); f.plan ??= null; }
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
     for (const t of data.tx) if (t.kind === 'out' && !t.fixed && t.category === '未分類') t.category = this.classify(t.merchant); // お店の言葉が増えたら、まだ分かれていない分も分ける
@@ -270,9 +271,16 @@ class Ledger {
       + this.d.buys.flatMap((b) => b.parts).reduce((n, p) => n + (f.get(p.fund)?.nav ? p.units * (f.get(p.fund).nav - p.base) / 10000 : 0), 0));
   }
   unitsOf(f) { return f.units + this.d.buys.flatMap((b) => b.parts).reduce((n, p) => n + (p.fund === f.id ? p.units : 0), 0); }
-  order(t) { const o = t.cancels && this.d.tx.find((x) => x.id === t.cancels); return orderDate((o || t).date, this.d.buyDay || 12); } // 積立のキャンセルは、元の積立と同じ日で打ち消す
+  order(t) { const o = t.cancels && this.d.tx.find((x) => x.id === t.cancels); return orderDate((o || t).date, this.day()); } // 積立のキャンセルは、元の積立と同じ日で打ち消す
+  // 買う日。選んでいなければ、いちばん古い積立の記録から決める(2021年6月までに始めた=1日、2024年8月までに始めた=8日)。わからなければ12日
+  day() {
+    if (this.d.buyDay) return this.d.buyDay;
+    const first = this.d.tx.reduce((m, t) => (isBuy(t) && t.date < m ? t.date : m), '9999'); return first < '2021-07' ? 1 : first < '2024-09' ? 8 : 12;
+  }
+  // 買う日が変わったら、約定日と値段を調べ直す
+  checkDay() { const day = this.day(); if (day !== this.d.dayUsed) { this.d.dayUsed = day; this.d.buys = []; this.d.priceAt = 0; } }
   buyDate(t) { return this.d.buys.find((b) => b.tx === t.id)?.date || this.order(t); }
-  setBuyDay({ day }) { must([1, 8, 12].includes(day), '買う日を選んでね'); this.d.buyDay = day; this.d.buys = []; this.d.priceAt = 0; }
+  setBuyDay({ day }) { must(day === null || (Number.isInteger(day) && day >= 1 && day <= 28), '買う日を選んでね'); this.d.buyDay = day; this.d.dayUsed = this.day(); this.d.buys = []; this.d.priceAt = 0; } // null=自動
   // 取引履歴のCSV。約定日と値段は本物なので、全部入れかえる
   setTrades(list, date) {
     const a = this.d.accounts.find((x) => x.id === 'rakutensec'), by = new Map();
@@ -450,6 +458,7 @@ class Ledger {
         if (a && (a.an_date === null || balance.date >= a.an_date)) { if (holdings) this.setHoldings(holdings, balance.date); Object.assign(a, { an_amount: balance.amount, an_date: balance.date, an_id: Number.MAX_SAFE_INTEGER, ...('gain' in balance && { gain: balance.gain }) }); for (const t of this.d.tx) if (t.extra) delete t.extra[a.id]; }
         else out.stale = true; // もっと新しい残高が入っている
       }
+      this.checkDay();
       return out;
     });
   }
@@ -661,7 +670,7 @@ class Ledger {
       unsorted: by['未分類'] || 0,
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
       months: [5, 4, 3, 2, 1, 0].map((i) => ({ month: back(i), total: sum('out', back(i)), cats: catsOf(back(i)) })),
-      accounts, assets: known.some((a) => !a.auto) ? total(known.map((x) => ({ amount: x.balance }))) - cards.reduce((n, c) => n + c.total, 0) : null, cards, pending, buyDay: this.d.buyDay, invest: this.investOf(accounts), tsumi: this.d.tsumi, tsumiList: TSUMI.map((x) => x.name),
+      accounts, assets: known.some((a) => !a.auto) ? total(known.map((x) => ({ amount: x.balance }))) - cards.reduce((n, c) => n + c.total, 0) : null, cards, pending, buyDay: this.d.buyDay, day: this.day(), daySure: Boolean(this.d.buyDay) || this.day() !== 12, invest: this.investOf(accounts), tsumi: this.d.tsumi, tsumiList: TSUMI.map((x) => x.name),
       planless: this.d.funds.length > 1 && this.d.tx.some((t) => isBuy(t) && this.buyDate(t) >= this.d.funds[0].from && !this.planOf(t)),
       funds: this.d.funds.map((f) => ({ ...this.fundGain(f), like: Boolean(f.like), guess: Boolean(f.guess), id: f.id, name: f.name, units: this.unitsOf(f), plan: f.plan, nav: f.nav, date: f.date, value: f.nav ? Math.round(this.unitsOf(f) * f.nav / 10000) : null })), fundDate: this.d.funds.reduce((m, f) => (f.date && f.date > m ? f.date : m), ''),
       recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
@@ -1438,7 +1447,7 @@ function draw() {
 
   if (!$('settings').contains(document.activeElement)) { $('budget').value = st.foodBudget.toLocaleString('ja-JP'); $('eatOut').checked = st.includeEatingOut; }
   $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${r.category}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('まだないよ。')]));
-  $('buyDay').value = String(D.buyDay || ''); $('planless').hidden = !D.planless;
+  if (document.activeElement !== $('buyDay')) $('buyDay').replaceChildren(...dayOpts()); $('planless').hidden = !D.planless;
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), funds = D.funds.filter((f) => !(auto && f.guess));
   $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
   $('catset').replaceChildren(...D.categories.map((c) => (D.locked.includes(c) ? el('button', { textContent: c, disabled: true, title: '計算で使うから変えられないよ' }) : el('button', { textContent: c, onclick: () => catForm(c) }))));
@@ -1488,10 +1497,16 @@ function extraRow(a, t) {
 // 損益。払った額にたいする%も出す
 const gainText = (g, cost) => `${signed(g)}${cost > 0 ? `(${g > 0 ? '+' : g < 0 ? '−' : ''}${Math.abs(g / cost * 100).toFixed(2)}%)` : ''}`;
 const LIKE = '値段は、同じ指数の投信の値動きから計算してるよ';
+// カード積立で買う日。1日・8日・12日は、楽天証券の「履歴」の約定日と見くらべて選べるように書く
+const DAYS = [['1', '1日(約定は2日ごろ)'], ['8', '8日(約定は9日ごろ)'], ['12', '12日(約定は13日ごろ)']];
+const dayOpts = () => options([['', D.daySure && !D.buyDay ? `自動(記録から${D.day}日)` : '自動(わからないから12日)'], ...DAYS, ...Array.from({ length: 28 }, (_, i) => String(i + 1)).filter((d) => !DAYS.some((x) => x[0] === d)).map((d) => [d, `${d}日`])], String(D.buyDay || ''));
+const setDay = (sel) => { const v = sel.value; sel.blur(); act('/api/buyday', { day: v ? Number(v) : null }); };
 function fundRows() {
   const own = D.funds.filter((f) => f.lots.length), done = own.filter((f) => f.gain !== null);
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), sel = el('select', { onchange: () => { const name = sel.value; sel.blur(); act('/api/tsumi', { name }); } }, ...options(D.tsumiList.map((n) => [n, n]), D.tsumi));
-  const pick = auto && D.funds.some((f) => f.guess) ? [field('カードで積み立ててる投信', sel), none(`カードで払った日から約定日を予測して、その日の値段で計算してるよ(次の月の${D.buyDay || 12}日に注文。休みなら次の営業日)。買う日がちがったら「取込・設定」で直してね。カード以外で買った投信の損益は入ってないよ。`)] : [];
+  const pick = auto && D.funds.some((f) => f.guess) ? [field('カードで積み立ててる投信', sel), field('積立で買う日', el('select', { onchange: (e) => setDay(e.target) }, ...dayOpts())),
+    ...(D.daySure ? [] : [el('p', { className: 'bad', textContent: '買う日はカードの記録だけだとわからないから、12日で計算してるよ。楽天証券の「履歴」の約定日を見て、近いのを選んでね。' })]),
+    none(`カードで払った次の月(引き落としの27日と同じ月)の${D.day}日に注文したとみて、約定日の値段で計算してるよ。休みなら次の営業日だよ。カード以外で買った投信の損益は入ってないよ。`)] : [];
   if (pick.length && !own.length) return [...pick, none('まだ約定した分はないか、値段を取ってるところだよ。'), el('h2', { textContent: '入出金' })];
   if (!own.length) return [none('「取込・設定」で楽天証券の「投資信託の取引履歴」のCSV(期間は「すべて」)を入れると、買った1件ずつの約定日と損益が出るよ。'), el('h2', { textContent: '入出金' })];
   const cost = done.reduce((n, f) => n + f.cost, 0), g = done.reduce((n, f) => n + f.gain, 0);
@@ -1626,7 +1641,7 @@ $('settings').onsubmit = async (e) => {
 const move = (n) => { const [y, m] = month.split('-').map(Number), d = new Date(y, m - 1 + n, 1); month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; load(true); };
 $('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
 let timer; $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 200); }; $('fc').onchange = () => load(true);
-$('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('buyDay').onchange = () => { const day = Number($('buyDay').value); $('buyDay').blur(); if (day) act('/api/buyday', { day }); };
+$('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('buyDay').onchange = () => setDay($('buyDay'));
 $('addFund').onclick = () => fundForm(); $('addRec').onclick = () => recForm(); $('addCat').onclick = () => catForm();
 $('pick').onclick = () => $('file').click();
 $('file').onchange = async () => {
