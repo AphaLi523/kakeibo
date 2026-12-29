@@ -55,14 +55,14 @@
 
   <div id="v-set" class="grid" hidden>
     <section><h2>CSVを読み込む</h2><p class="note">楽天カード、PayPay、楽天銀行、ゆうちょ銀行、楽天証券を自動で見分けるよ。楽天証券は、投資信託の「取引履歴」(期間は「すべて」)か、「保有商品一覧」の「すべて」のCSVだよ。PayPayはメールじゃなくて、このCSVで入れてね。</p>
-      <input id="file" type="file" accept=".csv" multiple hidden><div class="row"><button id="pick" class="pri">CSVを選ぶ</button><span class="note">まとめて選べるよ</span></div><div id="uploaded" role="status"></div><h3>読み込みの記録</h3><ul id="log"></ul><p class="note">アプリの版: 1d8e</p></section>
+      <input id="file" type="file" accept=".csv" multiple hidden><div class="row"><button id="pick" class="pri">CSVを選ぶ</button><span class="note">まとめて選べるよ</span></div><div id="uploaded" role="status"></div><h3>読み込みの記録</h3><ul id="log"></ul><p class="note">アプリの版: 9cc6</p></section>
     <section><h2>予算</h2><form id="settings"><label>食費の予算(1か月) <input id="budget" inputmode="numeric" autocomplete="off"></label>
       <label><input id="eatOut" type="checkbox"> 外食も食費に入れる</label><div class="row"><button class="pri">保存</button><span id="saved" role="status"></span></div></form></section>
     <section><div class="hd"><h2>毎月の支払い</h2><button id="addRec">追加</button></div><p class="note">家賃やサブスクを入れておくと、支払日に勝手に記録するよ。</p><div id="recs"></div></section>
     <section><div class="hd"><h2>楽天証券の投信</h2><button id="addFund">追加</button></div><p class="note">カード積立の分は、何も入れなくても、払った日から約定日を予測して計算するよ(投信はホームの楽天証券で選べる)。ほかの投信も入れておくと、開いた時に新しい値段を取って、残高とプラスマイナスを計算し直すよ。自動で取れるのは三菱UFJアセットマネジメントの投信(eMAXIS Slimなど)だよ。楽天・プラスのS&P500とオールカントリーは、取引履歴のCSVを入れると計算できるよ。</p>
       <label class="small">カード積立で買う日 <select id="buyDay"></select></label>
       <p id="planless" class="bad" hidden>どの投信の積立かわからない分があるよ。投信を押して、毎月の積立額を入れてね。</p><div id="funds"></div></section>
-    <section><div class="hd"><h2>分類</h2><button id="addCat">追加</button></div><div id="catset" class="chips"></div></section>
+    <section><div class="hd"><h2>分類</h2><button id="addCat">追加</button></div><p class="note">押すと、小カテゴリを足したり、いらない分類を消したりできるよ。</p><div id="catset"></div></section>
     <section><h2>バックアップ</h2><p class="note">家計簿はこの端末の中だけにあるよ。なくしたときのために、たまに書き出してね。合言葉がないと開けない形で出るよ。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></section>
     <section class="wide"><h2>覚えたお店</h2><div id="rules"></div></section>
   </div>

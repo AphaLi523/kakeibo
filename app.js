@@ -22,8 +22,24 @@ module.exports = { Buffer };
 return module.exports.Buffer; })();
 M['classify'] = (module) => {
 // お店の名前から分類を決める(前の「わたしの家計簿」の分け方を引きつぎ)
-const CATEGORIES = ['食費', '外食', '日用品', '家賃・住居', '水道・光熱費', '通信費', '交通費', '衣服・美容', '趣味・娯楽', '機材・ソフト', '学び・仕事', '医療・健康', 'その他', '未分類'];
-const LOCKED = ['食費', '外食', 'その他', '未分類']; // 計算で使うので消せない
+// 分類は「大カテゴリ」か「大カテゴリ/小カテゴリ」の1つの文字で持つ
+const TREE = [
+  ['食費', '食料品 外食 朝ご飯 昼ご飯 夜ご飯 カフェ 飲み物 その他'], ['日用品', '消耗品 子育て用品 ペット用品 タバコ その他'], ['交通費', '電車 バス タクシー 飛行機 その他'],
+  ['健康・医療', 'ジム・フィットネス 医療費 薬 その他'], ['現金・カード', '現金引き出し カード引き落とし 電子マネー その他'], ['音楽', '音楽制作'],
+  ['趣味・娯楽', 'アウトドア スポーツ 映画・音楽・ゲーム 本 旅行 音楽制作 その他'], ['衣服・美容', '洋服 クリーニング 美容院・理髪 化粧品 アクセサリー エステ・ネイル その他'],
+  ['特別な支出', '家具・家電 住宅・リフォーム ポイント運用 その他'], ['交際費', '飲み会 プレゼント 冠婚葬祭 その他'], ['水道・光熱費', '水道代 電気代 ガス代 その他'],
+  ['通信費', '携帯電話 固定電話 インターネット 放送視聴料 宅配便 切手・はがき その他'], ['教養・教育', '習い事 新聞・雑誌 参考書 受験料 学費 学資保険 塾 その他'],
+  ['自動車', 'ガソリン 駐車場 自動車保険 自動車税 自動車ローン 高速料金 車検・整備 車両 その他'], ['住宅', '家賃 住宅ローン返済 地震・火災保険 その他'],
+  ['税・社会保障', '所得税・住民税 年金保険料 健康保険 その他'], ['保険', '生命保険 医療保険 その他'], ['投資', ''], ['その他', '投資 仕送り お小遣い 立替金 使途不明金 手数料 その他'], ['未分類', ''],
+].map(([c, s]) => [c, s ? s.split(' ') : []]);
+const CATEGORIES = TREE.map((x) => x[0]), subsOf = () => Object.fromEntries(TREE.map(([c, l]) => [c, [...l]]));
+const EATOUT = ['食費/外食', '食費/カフェ']; // 「外食も食費の予算に入れる」を外したときに引く分
+const LOCKED = ['食費', 'その他', '未分類']; // 計算で使うので、名前を変えたり消したりできない
+const big = (c) => String(c ?? '').split('/')[0];
+// 前の版(大カテゴリだけ)の分類を、今の分け方に直す
+const RENEW = { 外食: '食費/外食', '外食・カフェ': '食費/外食', '家賃・住居': '住宅', '機材・ソフト': '音楽/音楽制作', '学び・仕事': '教養・教育', '医療・健康': '健康・医療' };
+const OLD = ['食費', '日用品', '水道・光熱費', '通信費', '交通費', '衣服・美容', '趣味・娯楽', 'その他', '未分類', ...Object.keys(RENEW)];
+const renew = (c) => RENEW[c] || c;
 const INCOME = ['給与・報酬', 'ポイント', 'その他の収入'];
 
 function norm(s) {
@@ -40,25 +56,109 @@ function shopKey(name) {
 }
 // 上から順に調べて、最初に当たったもの
 const WORDS = [
-  // 短い言葉に先に当たってしまうお店(イオンモバイルが「イオン」になるなど)は、ここで先に決める
-  ['通信費', 'イオンモバイル メルカリモバイル'], ['医療・健康', '大学病院 大学附属病院 大学歯科'], ['食費', 'クイーンズ伊勢丹 成城石井 カルディ 京急ストア 京成ストア 相鉄ローゼン ジュピターコーヒー マイバスケツト 楽天西友 ドンキ生鮮'], ['日用品', '100円ショップ ヤマダ電機 ヤマダデンキ'], ['外食', 'レストラン京王'], ['医療・健康', 'イオン薬局 クリエイト薬局 ウエルシア薬局処方 ライフクリニック スポーツクラブ フィットネス エニタイム anytimefitness チョコザップ chocozap コナミスポーツ カーブス ゴールドジム ルネサンス ティップネス'],
-  ['趣味・娯楽', 'イオンエンターテイメント イオンシネマ 楽天トラベル じゃらん booking.com agoda expedia airbnb 一休.com アパホテル 東横イン ルートイン ドーミーイン ホテル 旅館 温泉 スーパー銭湯 銭湯 ラウンドワン roundone タイトーステーション namco ナムコ gigo usj ユニバーサル・スタジオ ユニバーサルスタジオ キッザニア dmm fanza bookwalker コミックシーモア ピッコマ piccoma ebookjapan pixiv booth.pm ファンティア fanbox twitch patreon ticketmaster livepocket zaiko sma-ticket ソニーミュージック ポニーキャニオン ビクターオンライン ポケモンセンター サンリオ ジャンプショップ 駿河屋 スルガヤ まんだらけ らしんばん メロンブックス とらのあな hmv 新星堂 山野楽器銀座cd ダーツ ボウリング ボーリング 快活club 快活クラブ 自遊空間 マンガ喫茶 漫画喫茶 ネットカフェ 競馬 宝くじ パチンコ'],
-  ['交通費', 'jr東日本 jr西日本 jr東海 えきねっと エキネツト スマートex ex予約 yahoo!乗換 スカイマーク ピーチアビエーション peach.aero ジェットスター jetstar 全日空 日本航空 レンタカー カーシェア オリックスカーシェア タイムズカー ループ(luup) luup ドコモバイクシェア ハローサイクリング 日本交通 didi s.ride ニモカ manaca sugoca toica kitaca'],
-  ['機材・ソフト', 'アマゾンウェブサービス amazonwebservices aws microsoft マイクロソフト google*cloud googlecloud googleone google*one figma notion zoom.us vercel cloudflare お名前.com ムームードメイン さくらインターネット xserver エックスサーバー native*instruments waves.com wavesaudio fabfilter xlnaudio spitfire arturia presonus ableton avid.com antares celemony melodyne plugin-boutique pluginboutique loopmasters soundtoys softube uaudio universalaudio yamaha ヤマハミュージック ローランド roland rockoon ロックオン 宮地楽器 山野楽器 クロサワ楽器 イシバシガツキ 池部楽器 ミュージックランドkey midjourney cursor perplexity dlsite'],
-  ['家賃・住居', '引越 ヒツコシ サカイ引越 アート引越 トランクルーム キュラーズ 火災保険 保証会社 日本セーフティー 全保連 エイブル ミニミニ アパマン エポスカード家賃'],
-  ['日用品', 'スギ薬局 コスモス薬品 ウエルシア'], ['交通費', 'モバイルsuica'], ['外食', 'ガスト タンタンメン 担々麺'], ['趣味・娯楽', 'ローソンエンタ アマゾンプライム amazonprime primevideo プライムビデオ kindle audible'],
-  ['家賃・住居', '家賃 賃料 管理費 不動産 レオパレス 大東建託 ur賃貸'],
-  ['水道・光熱費', '東京電力 東電 テプコ tepco 電力 電気 デンキリヨウ 都市ガス 東京ガス トウキヨウガス 大阪ガス オオサカガス 東邦ガス ニチガス ニツポンガス エネオスでんき eneosでんき ガス料金 ガスリヨウ 水道 スイドウ でんき エネルギー looop'],
-  ['通信費', 'ドコモ docomo ソフトバンク softbank ワイモバイル 楽天モバイル povo uqモバイル ahamo linemo au料金 nuro 携帯 kddi auかんたん ソフトバンクm ラクテンモバイル mineo iijmio iij nttコミュニケーションズ nttフアイナンス nttファイナンス ntt東日本 ntt西日本 日本通信 ocn biglobe ビッグローブ so-net ソネット nifty ニフティ wimax j:com jcom プロバイダ フレッツ 光回線 airalo skype 郵便局 日本郵便 ニホンユウビン レターパック ヤマト運輸 クロネコヤマト 佐川急便'],
-  ['交通費', 'suica pasmo icoca jr 鉄道 電鉄 メトロ 高速バス 都営バス 交通局 タクシー go株式会社 uber*trip etc 高速道路 駐車 タイムズ パーキング ana jal eneos エネオス 出光 イデミツ apollostation コスモ石油 コスモセキユ シェル昭和 キグナス ガソリン 京王電鉄 東急電鉄 小田急電鉄 西武鉄道 東武鉄道 京急 京成 相鉄 阪急電鉄 阪神電車 近鉄 南海電鉄 都バス 市バス 京王バス 東急バス 関東バス 西武バス 京急バス 神奈中 モノレール ゆりかもめ つくばエクスプレス タクシ- フエリー フェリー リパーク コインパーキング 三井のリパーク npc24h 駐輪 自転車'],
-  ['機材・ソフト', 'サウンドハウス 島村楽器 石橋楽器 楽器 plugin splice adobe steinberg nativeinstruments izotope synthesia seemusic cubase image-line イケベ シマムラガッキ openai chatgpt anthropic claude.ai github canva icloud dropbox'],
-  ['学び・仕事', '書店 紀伊國屋 ジュンク堂 学費 授業 受験 udemy 文房具 ブックオフ bookoff 有隣堂 三省堂 丸善 マルゼン くまざわ 文教堂 未来屋 リブロ ヴィレッジヴァンガード ビレッジバンガード ブックファースト 書房 ブックス honto coursera skillshare progate スクール 教室 学院 大学 専門学校 検定 セミナー 模試 予備校 コンビニ印刷 キンコーズ kinkos ラクスル raksul 印刷 インサツ 文具 伊東屋 世界堂 セカイドウ トウールズ 画材'],
-  ['趣味・娯楽', 'netflix spotify youtube 映画 シネマ カラオケ ビッグエコー まねきねこ nintendo 任天堂 playstation steam ゲーム チケット ぴあ ローチケ イープラス アニメイト tower tsutaya disney apple.com/bill ディズニー ヨミウリランド ヨミランクラブ プールワイ 水族館 動物園 ユーネクスト u-next hulu dazn abema ニコニコ googleplay google*play itunes apple.com appstore fod wowow スカパー radiko crunchyroll lemino epicgames epic*games riotgames valve xbox バンダイ bandai コナミ スクウェア・エニックス カプコン ホヨバース hoyoverse cygames ガチャ ゲオ geo カラオケ館 カラオケノテツジン ジャンカラ コートダジュール コンサート ライブハウス 劇場 美術館 博物館 遊園地 サンリオピューロランド 花やしき 東京ドーム スタジアム ゲ-ムセンター 玩具 トイザらス おもちゃ ホビー 手芸 ユザワヤ オカダヤ キャンプ アウトドア スポーツオーソリティ ゴルフ 釣具'],
-  ['医療・健康', '薬局 病院 クリニック 医院 歯科 眼科 皮膚科 調剤 ジム ヤッキョク 医療 病医院 内科 外科 小児科 耳鼻 整形 婦人科 産婦人科 心療 デンタル シカイイン 接骨 整骨 整体 鍼灸 マッサージ りらくる ヨガ yoga コンタクト メガネ 眼鏡 jins ゾフ zoff 健康保険 健診'],
-  ['衣服・美容', 'ユニクロ uniqlo gu ジーユー zozo しまむら zara h&m 美容 ヘア サロン hotpepperbeauty abc-mart 無印良品 シマムラ ムジルシ muji gu.com アベイル バースデイ gap ワークマン ライトオン ウィゴー wego earthmusic ローリーズファーム アダストリア ビームス beams アーバンリサーチ ユナイテッドアローズ shein temu grl グレイル 夢展望 アシックス asics nike ナイキ アディダス adidas コンバース 靴下屋 シューズ 東京靴流通 アクセサリー ジュエリー ネイル まつげ 脱毛 理容 理髪 床屋 qbハウス qbhouse ヘアー ホットペッパービューティ コスメ cosme アットコスメ 化粧品 ロクシタン ロフトコスメ ルミネ パルコ parco 丸井 マルイシティ アトレ 伊勢丹 三越 高島屋 タカシマヤ 大丸 松坂屋 そごう 西武百貨店 アウトレット'],
-  ['外食', 'マクドナルド モスバーガー ケンタッキー スターバックス スタバ starbucks ドトール タリーズ コメダ カフェ 珈琲 コーヒー 喫茶 サイゼリヤ デニーズ ジョナサン 吉野家 松屋 すき家 なか卯 丸亀 はなまる 王将 日高屋 ラーメン らーめん 寿司 スシロー 焼肉 居酒屋 鳥貴族 クラスシ クラズシ ハマズシ カッパズシ 餃子 ギョウザ ヨシノヤ マツヤ スキヤ ナカウ マルカメ ヒダカヤ トリキゾク サンマルク プロント ベローチェ ルノアール エクセルシオール ロイヤルホスト バーミヤン ココス 富士そば フジソバ ココイチ 壱番屋 イチバンヤ フレッシュネス ロッテリア サーティワン 魚民 磯丸 ウーバーイーツ デマエカン 食堂 レストラン カレー ピザ バーガー サブウェイ ミスタードーナツ ubereats 出前館 うどん そば 定食 大戸屋 やよい軒 バーガーキング burgerking ウェンディーズ ファーストキッチン シェイクシャック kfc mcdonald マクドナルド 松のや マイカリー食堂 かつや 松乃家 ゆで太郎 小諸そば 天丼 てんや 天下一品 一蘭 イチラン 一風堂 幸楽苑 リンガーハット 来来亭 丸源 くら寿司 はま寿司 かっぱ寿司 すし 鮨 スシ 銀だこ たこ焼 お好み焼 とんかつ トンカツ 牛角 焼き鳥 焼鳥 串カツ 串かつ しゃぶ シャブ しゃぶ葉 温野菜 和民 白木屋 塚田農場 一軒め酒場 金の蔵 酒場 bar ダイニング dining キッチン kitchen ビストロ トラットリア イタリアン 中華 韓国料理 ステーキ いきなりステーキ ペッパーランチ ハンバーグ びっくりドンキー ビックリドンキ- ビッグボーイ 夢庵 ステーキガスト 和食さと 木曽路 カプリチョーザ 鎌倉パスタ ジョリーパスタ スパゲッティ パスタ ドミノ ピザーラ ピザハット クリスピー ミスド ハーゲンダッツ ゴンチャ 貢茶 ジアレイ タピオカ 上島珈琲 猿田彦 ブルーボトル 星乃 むさしの森 カフエ cafe coffee tully スイーツ クレープ パンケーキ 甘味 茶屋 パーラー フードコート 弁当 ほっともっと ホットモット オリジン ほっかほっか wolt menu株式会社 食事 料理 食べ放題 グリル 屋台 立ち飲み 立呑 飲食'],
-  ['日用品', 'マツモトキヨシ マツキヨ ツルハ サンドラッグ ココカラファイン クリエイト ドラッグ ダイソー daiso セリア キャンドゥ ニトリ カインズ コーナン ホームセンター ロフト ハンズ ドンキ ドン・キホーテ クリーニング コジマ ビックカメラ ヨドバシ ヤマダデンキ ケーズデンキ エディオン ノジマ スリーコインズ 3coins モノタロウ アマゾン amazon 楽天市場 ラクテンイチバ メルカリ スギヤマ薬品 ヤツクスドラツグ クスリのアオキ クスリノアオキ ゲンキー ダイコクドラッグ サツドラ セイムス カワチ薬品 トモズ くすりの福太郎 キリン堂 ウェルパーク v・drug ぱぱす パパス ドラツグ キャンドゥー ワッツ ダイソ- standardproducts フランフラン francfranc ikea イケア ビバホーム スーパービバ コメリ ジョイフル本田 島忠 dcm ケーヨーデイツー ロイヤルホームセンター ナフコ オートバックス イエローハット ジョーシン 上新電機 ソフマップ アップルストア applestore yahoo!ショッピング ヤフーショッピング yahoo!フリマ paypayモール paypayフリマ ラクマ qoo10 aliexpress アリエクスプレス aupayマーケット ヨドバシ.com lohaco アスクル askul 雑貨 生活雑貨 ファンシー 花屋 フラワー 青山フラワー コインランドリー ランドリー 白洋舍 ペットショップ ペット用品 ドン.キホーテ ディスカウント オリンピック olympic'],
-  ['食費', 'セブン-イレブン セブンイレブン ファミリーマート ファミマ ローソン ミニストップ デイリーヤマザキ ニューデイズ newdays イオン マックスバリュ まいばすけっと 西友 seiyu ライフ 業務スーパー オーケー サミット マルエツ イトーヨーカドー 東急ストア ヤオコー ベルク ロピア オオゼキ スーパー 成城石井 カルディ コープ 生協 ベーカリー パン屋 青果 精肉 鮮魚 コストコ イナゲヤ いなげや ハナマサ ビッグエー セイユウ ダイエー セブン-イレブン 7-eleven seveneleven lawson familymart ナチュラルローソン セイコーマート ポプラ ヤマザキショップ コンビニ aeon ザ・ビッグ マックスバリユ マイバスケツト ピーコックストア peacock ok株式会社 オ-ケ- summit 東武ストア 京王ストア 小田急oxストア 京急ストア 相鉄ローゼン いなげや コモディイイダ マミーマート エコス ベイシア ヤマナカ バロー ロヂャース ラ・ムー ラムー ドンキ生鮮 ジャパンミート ロピア lopia 紀ノ国屋 明治屋 クイーンズ伊勢丹 北野エース ジュピターコーヒー 関西スーパー 平和堂 イズミヤ ゆめタウン ハローズ マルナカ サンリブ 阪急オアシス フレスタ マルショク ハローデイ タイヨー ヨークマート ヨークベニマル ヨークフーズ ウオロク 原信 リオンドール アークス ラルズ コープさっぽろ とくし丸 オイシックス oisix らでぃっしゅ パルシステム ネットスーパー 食品 フーズ フード 食料 市場 八百屋 魚屋 肉屋 米店 酒店 酒屋 リカー やまや カクヤス ベーカリ- 木村屋 アンデルセン ポンパドウル ドンク ヴィドフランス ビ-ドフランス 製パン ケーキ 洋菓子 和菓子 菓子 シャトレーゼ 不二家 コージーコーナー おかしのまちおか 自販機 自動販売機 coke*on cokeon コークオン コカコーラ 伊藤園 サントリー ダイドー'],
+  // 短い言葉に先に当たってしまうお店(イオンモバイルが「イオン」になるなど)は、上のほうで先に決める
+  ['自動車/自動車税', '自動車税'],
+  ['自動車/自動車保険', '自動車保険 ソニー損保 イーデザイン損保 アクサダイレクト チューリッヒ保険 三井ダイレクト'],
+  ['自動車/自動車ローン', '自動車ローン オートローン'],
+  ['自動車/車検・整備', '車検 自動車整備 カー用品'],
+  ['税・社会保障/年金保険料', '国民年金 年金機構 年金保険料'],
+  ['税・社会保障/健康保険', '国民健康保険 コクホ'],
+  ['税・社会保障/所得税・住民税', '所得税 住民税 国税 都税 市税 県税 税務署'],
+  ['教養・教育/学資保険', '学資保険'],
+  ['保険/医療保険', '医療保険 県民共済 都民共済 コープ共済'],
+  ['保険/生命保険', '生命保険 日本生命 第一生命 明治安田 住友生命 アフラック メットライフ ライフネット オリックス生命 かんぽ'],
+  ['住宅/住宅ローン返済', '住宅ローン'],
+  ['通信費/放送視聴料', 'nhk 日本放送協会 放送受信料'],
+  ['教養・教育/新聞・雑誌', '新聞 日経電子版'],
+  ['教養・教育/塾', '学習塾 進学塾'],
+  ['交際費/冠婚葬祭', '葬祭 葬儀 ご祝儀 香典'],
+  ['交際費/プレゼント', 'ギフト プレゼント 花キューピット'],
+  ['日用品/タバコ', 'タバコ たばこ 煙草'],
+  ['日用品/子育て用品', '西松屋 赤ちゃん本舗 アカチャンホンポ ベビーザらス'],
+  ['特別な支出/ポイント運用', 'ポイント運用'],
+  ['その他/手数料', '手数料 年会費'],
+  ['通信費/携帯電話', 'イオンモバイル メルカリモバイル'],
+  ['健康・医療/医療費', '大学病院 大学附属病院 大学歯科'],
+  ['食費/食料品', 'クイーンズ伊勢丹 成城石井 カルディ 京急ストア 京成ストア 相鉄ローゼン ジュピターコーヒー マイバスケツト 楽天西友 ドンキ生鮮'],
+  ['特別な支出/家具・家電', 'ヤマダ電機 ヤマダデンキ'],
+  ['日用品/消耗品', '100円ショップ'],
+  ['食費/外食', 'レストラン京王'],
+  ['健康・医療/ジム・フィットネス', 'スポーツクラブ フィットネス エニタイム anytimefitness チョコザップ chocozap コナミスポーツ カーブス ゴールドジム ルネサンス ティップネス'],
+  ['健康・医療/薬', 'イオン薬局 クリエイト薬局 ウエルシア薬局処方'],
+  ['健康・医療/医療費', 'ライフクリニック'],
+  ['趣味・娯楽/本', 'bookwalker コミックシーモア ピッコマ piccoma ebookjapan メロンブックス とらのあな'],
+  ['趣味・娯楽/旅行', '楽天トラベル じゃらん booking.com agoda expedia airbnb 一休.com アパホテル 東横イン ルートイン ドーミーイン ホテル 旅館 温泉'],
+  ['趣味・娯楽/スポーツ', 'ダーツ ボウリング ボーリング'],
+  ['趣味・娯楽/その他', 'スーパー銭湯 銭湯 usj ユニバーサル・スタジオ ユニバーサルスタジオ キッザニア ポケモンセンター サンリオ ジャンプショップ 駿河屋 スルガヤ まんだらけ らしんばん 快活club 快活クラブ 自遊空間 マンガ喫茶 漫画喫茶 ネットカフェ 競馬 宝くじ パチンコ'],
+  ['趣味・娯楽/映画・音楽・ゲーム', 'イオンエンターテイメント イオンシネマ ラウンドワン roundone タイトーステーション namco ナムコ gigo dmm fanza pixiv booth.pm ファンティア fanbox twitch patreon ticketmaster livepocket zaiko sma-ticket ソニーミュージック ポニーキャニオン ビクターオンライン hmv 新星堂 山野楽器銀座cd'],
+  ['交通費/タクシー', '日本交通 didi s.ride'],
+  ['交通費/飛行機', 'スカイマーク ピーチアビエーション peach.aero ジェットスター jetstar 全日空 日本航空'],
+  ['交通費/その他', 'レンタカー カーシェア オリックスカーシェア タイムズカー ループ(luup) luup ドコモバイクシェア ハローサイクリング'],
+  ['交通費/電車', 'jr東日本 jr西日本 jr東海 えきねっと エキネツト スマートex ex予約 yahoo!乗換 ニモカ manaca sugoca toica kitaca'],
+  ['通信費/インターネット', 'アマゾンウェブサービス amazonwebservices aws google*cloud googlecloud googleone google*one vercel cloudflare お名前.com ムームードメイン さくらインターネット xserver エックスサーバー'],
+  ['教養・教育', 'microsoft マイクロソフト figma notion zoom.us midjourney cursor perplexity'],
+  ['趣味・娯楽/映画・音楽・ゲーム', 'dlsite'],
+  ['音楽/音楽制作', 'native*instruments waves.com wavesaudio fabfilter xlnaudio spitfire arturia presonus ableton avid.com antares celemony melodyne plugin-boutique pluginboutique loopmasters soundtoys softube uaudio universalaudio yamaha ヤマハミュージック ローランド roland rockoon ロックオン 宮地楽器 山野楽器 クロサワ楽器 イシバシガツキ 池部楽器 ミュージックランドkey'],
+  ['住宅/地震・火災保険', '火災保険'],
+  ['住宅/その他', '引越 ヒツコシ サカイ引越 アート引越 トランクルーム キュラーズ'],
+  ['住宅/家賃', '保証会社 日本セーフティー 全保連 エイブル ミニミニ アパマン エポスカード家賃'],
+  ['日用品/消耗品', 'スギ薬局 コスモス薬品 ウエルシア'],
+  ['交通費/電車', 'モバイルsuica'],
+  ['食費/外食', 'ガスト タンタンメン 担々麺'],
+  ['趣味・娯楽/本', 'kindle audible'],
+  ['趣味・娯楽/映画・音楽・ゲーム', 'ローソンエンタ アマゾンプライム amazonprime primevideo プライムビデオ'],
+  ['住宅/家賃', '家賃 賃料 管理費 不動産 レオパレス 大東建託 ur賃貸'],
+  ['水道・光熱費/水道代', '水道 スイドウ'],
+  ['水道・光熱費/ガス代', '都市ガス 東京ガス トウキヨウガス 大阪ガス オオサカガス 東邦ガス ニチガス ニツポンガス ガス料金 ガスリヨウ'],
+  ['水道・光熱費/電気代', '東京電力 東電 テプコ tepco 電力 電気 デンキリヨウ エネオスでんき eneosでんき でんき looop'],
+  ['水道・光熱費', 'エネルギー'],
+  ['通信費/インターネット', 'nuro iij nttコミュニケーションズ ntt東日本 ntt西日本 ocn biglobe ビッグローブ so-net ソネット nifty ニフティ wimax j:com jcom プロバイダ フレッツ 光回線'],
+  ['通信費/切手・はがき', '郵便局 日本郵便 ニホンユウビン レターパック'],
+  ['通信費/宅配便', 'ヤマト運輸 クロネコヤマト 佐川急便'],
+  ['通信費/携帯電話', 'ドコモ docomo ソフトバンク softbank ワイモバイル 楽天モバイル povo uqモバイル ahamo linemo au料金 携帯 kddi auかんたん ソフトバンクm ラクテンモバイル mineo iijmio nttフアイナンス nttファイナンス 日本通信 airalo skype'],
+  ['交通費/タクシー', 'タクシー go株式会社 uber*trip タクシ-'],
+  ['交通費/飛行機', 'ana jal'],
+  ['交通費/バス', '高速バス 都営バス 都バス 市バス 京王バス 東急バス 関東バス 西武バス 京急バス 神奈中'],
+  ['自動車/高速料金', 'etc 高速道路'],
+  ['自動車/ガソリン', 'eneos エネオス 出光 イデミツ apollostation コスモ石油 コスモセキユ シェル昭和 キグナス ガソリン'],
+  ['自動車/駐車場', '駐車 タイムズ パーキング リパーク コインパーキング 三井のリパーク npc24h'],
+  ['交通費/その他', 'フエリー フェリー 駐輪 自転車'],
+  ['交通費/電車', 'suica pasmo icoca jr 鉄道 電鉄 メトロ 交通局 京王電鉄 東急電鉄 小田急電鉄 西武鉄道 東武鉄道 京急 京成 相鉄 阪急電鉄 阪神電車 近鉄 南海電鉄 モノレール ゆりかもめ つくばエクスプレス'],
+  ['通信費/インターネット', 'github icloud dropbox'],
+  ['教養・教育', 'adobe openai chatgpt anthropic claude.ai canva'],
+  ['音楽/音楽制作', 'サウンドハウス 島村楽器 石橋楽器 楽器 plugin splice steinberg nativeinstruments izotope synthesia seemusic cubase image-line イケベ シマムラガッキ'],
+  ['趣味・娯楽/本', '書店 紀伊國屋 ジュンク堂 ブックオフ bookoff 有隣堂 三省堂 丸善 マルゼン くまざわ 文教堂 未来屋 リブロ ヴィレッジヴァンガード ビレッジバンガード ブックファースト 書房 ブックス honto'],
+  ['教養・教育/学費', '学費 授業 学院 大学 専門学校'],
+  ['教養・教育/受験料', '受験 検定 模試'],
+  ['教養・教育/塾', '予備校'],
+  ['教養・教育/習い事', 'udemy coursera skillshare progate スクール 教室 セミナー'],
+  ['日用品/消耗品', '文房具 文具 伊東屋'],
+  ['趣味・娯楽', '世界堂 セカイドウ トウールズ 画材'],
+  ['教養・教育', 'コンビニ印刷 キンコーズ kinkos ラクスル raksul 印刷 インサツ'],
+  ['趣味・娯楽/アウトドア', 'キャンプ アウトドア 釣具'],
+  ['趣味・娯楽/スポーツ', 'スポーツオーソリティ ゴルフ'],
+  ['趣味・娯楽/その他', 'ディズニー ヨミウリランド ヨミランクラブ プールワイ 水族館 動物園 美術館 博物館 遊園地 サンリオピューロランド 花やしき 玩具 トイザらス おもちゃ ホビー 手芸 ユザワヤ オカダヤ'],
+  ['趣味・娯楽/映画・音楽・ゲーム', 'netflix spotify youtube 映画 シネマ カラオケ ビッグエコー まねきねこ nintendo 任天堂 playstation steam ゲーム チケット ぴあ ローチケ イープラス アニメイト tower tsutaya disney apple.com/bill ユーネクスト u-next hulu dazn abema ニコニコ googleplay google*play itunes apple.com appstore fod wowow スカパー radiko crunchyroll lemino epicgames epic*games riotgames valve xbox バンダイ bandai コナミ スクウェア・エニックス カプコン ホヨバース hoyoverse cygames ガチャ ゲオ geo カラオケ館 カラオケノテツジン ジャンカラ コートダジュール コンサート ライブハウス 劇場 東京ドーム スタジアム ゲ-ムセンター'],
+  ['健康・医療/ジム・フィットネス', 'ジム ヨガ yoga'],
+  ['健康・医療/薬', '薬局 調剤 ヤッキョク'],
+  ['健康・医療/その他', 'マッサージ りらくる コンタクト メガネ 眼鏡 jins ゾフ zoff'],
+  ['税・社会保障/健康保険', '健康保険'],
+  ['健康・医療/医療費', '病院 クリニック 医院 歯科 眼科 皮膚科 医療 病医院 内科 外科 小児科 耳鼻 整形 婦人科 産婦人科 心療 デンタル シカイイン 接骨 整骨 整体 鍼灸 健診'],
+  ['衣服・美容/美容院・理髪', '美容 ヘア サロン hotpepperbeauty 理容 理髪 床屋 qbハウス qbhouse ヘアー ホットペッパービューティ'],
+  ['衣服・美容/化粧品', 'コスメ cosme アットコスメ 化粧品 ロクシタン ロフトコスメ'],
+  ['衣服・美容/アクセサリー', 'アクセサリー ジュエリー'],
+  ['衣服・美容/エステ・ネイル', 'ネイル まつげ 脱毛'],
+  ['衣服・美容/洋服', 'ユニクロ uniqlo gu ジーユー zozo しまむら zara h&m abc-mart 無印良品 シマムラ ムジルシ muji gu.com アベイル バースデイ gap ワークマン ライトオン ウィゴー wego earthmusic ローリーズファーム アダストリア ビームス beams アーバンリサーチ ユナイテッドアローズ shein temu grl グレイル 夢展望 アシックス asics nike ナイキ アディダス adidas コンバース 靴下屋 シューズ 東京靴流通 ルミネ パルコ parco 丸井 マルイシティ アトレ 伊勢丹 三越 高島屋 タカシマヤ 大丸 松坂屋 そごう 西武百貨店 アウトレット'],
+  ['食費/カフェ', 'スターバックス スタバ starbucks ドトール タリーズ コメダ カフェ 珈琲 コーヒー 喫茶 サンマルク プロント ベローチェ ルノアール エクセルシオール サーティワン ミスタードーナツ クリスピー ミスド ハーゲンダッツ ゴンチャ 貢茶 ジアレイ タピオカ 上島珈琲 猿田彦 ブルーボトル 星乃 むさしの森 カフエ cafe coffee tully スイーツ クレープ パンケーキ 甘味 茶屋 パーラー'],
+  ['食費/外食', 'マクドナルド モスバーガー ケンタッキー サイゼリヤ デニーズ ジョナサン 吉野家 松屋 すき家 なか卯 丸亀 はなまる 王将 日高屋 ラーメン らーめん 寿司 スシロー 焼肉 居酒屋 鳥貴族 クラスシ クラズシ ハマズシ カッパズシ 餃子 ギョウザ ヨシノヤ マツヤ スキヤ ナカウ マルカメ ヒダカヤ トリキゾク ロイヤルホスト バーミヤン ココス 富士そば フジソバ ココイチ 壱番屋 イチバンヤ フレッシュネス ロッテリア 魚民 磯丸 ウーバーイーツ デマエカン 食堂 レストラン カレー ピザ バーガー サブウェイ ubereats 出前館 うどん そば 定食 大戸屋 やよい軒 バーガーキング burgerking ウェンディーズ ファーストキッチン シェイクシャック kfc mcdonald マクドナルド 松のや マイカリー食堂 かつや 松乃家 ゆで太郎 小諸そば 天丼 てんや 天下一品 一蘭 イチラン 一風堂 幸楽苑 リンガーハット 来来亭 丸源 くら寿司 はま寿司 かっぱ寿司 すし 鮨 スシ 銀だこ たこ焼 お好み焼 とんかつ トンカツ 牛角 焼き鳥 焼鳥 串カツ 串かつ しゃぶ シャブ しゃぶ葉 温野菜 和民 白木屋 塚田農場 一軒め酒場 金の蔵 酒場 bar ダイニング dining キッチン kitchen ビストロ トラットリア イタリアン 中華 韓国料理 ステーキ いきなりステーキ ペッパーランチ ハンバーグ びっくりドンキー ビックリドンキ- ビッグボーイ 夢庵 ステーキガスト 和食さと 木曽路 カプリチョーザ 鎌倉パスタ ジョリーパスタ スパゲッティ パスタ ドミノ ピザーラ ピザハット フードコート 弁当 ほっともっと ホットモット オリジン ほっかほっか wolt menu株式会社 食事 料理 食べ放題 グリル 屋台 立ち飲み 立呑 飲食'],
+  ['日用品', 'アマゾン amazon 楽天市場 ラクテンイチバ メルカリ yahoo!ショッピング ヤフーショッピング yahoo!フリマ paypayモール paypayフリマ ラクマ qoo10 aliexpress アリエクスプレス aupayマーケット'],
+  ['特別な支出/家具・家電', 'ニトリ コジマ ビックカメラ ヨドバシ ヤマダデンキ ケーズデンキ エディオン ノジマ フランフラン francfranc ikea イケア 島忠 ジョーシン 上新電機 ソフマップ アップルストア applestore ヨドバシ.com'],
+  ['衣服・美容/クリーニング', 'クリーニング コインランドリー ランドリー 白洋舍'],
+  ['日用品/ペット用品', 'ペットショップ ペット用品'],
+  ['自動車/車検・整備', 'オートバックス イエローハット'],
+  ['日用品/消耗品', 'マツモトキヨシ マツキヨ ツルハ サンドラッグ ココカラファイン クリエイト ドラッグ ダイソー daiso セリア キャンドゥ カインズ コーナン ホームセンター ロフト ハンズ ドンキ ドン・キホーテ スリーコインズ 3coins モノタロウ スギヤマ薬品 ヤツクスドラツグ クスリのアオキ クスリノアオキ ゲンキー ダイコクドラッグ サツドラ セイムス カワチ薬品 トモズ くすりの福太郎 キリン堂 ウェルパーク v・drug ぱぱす パパス ドラツグ キャンドゥー ワッツ ダイソ- standardproducts ビバホーム スーパービバ コメリ ジョイフル本田 dcm ケーヨーデイツー ロイヤルホームセンター ナフコ lohaco アスクル askul 雑貨 生活雑貨 ファンシー 花屋 フラワー 青山フラワー ドン.キホーテ ディスカウント オリンピック olympic'],
+  ['食費/飲み物', '自販機 自動販売機 coke*on cokeon コークオン コカコーラ 伊藤園 サントリー ダイドー'],
+  ['食費/食料品', 'セブン-イレブン セブンイレブン ファミリーマート ファミマ ローソン ミニストップ デイリーヤマザキ ニューデイズ newdays イオン マックスバリュ まいばすけっと 西友 seiyu ライフ 業務スーパー オーケー サミット マルエツ イトーヨーカドー 東急ストア ヤオコー ベルク ロピア オオゼキ スーパー 成城石井 カルディ コープ 生協 ベーカリー パン屋 青果 精肉 鮮魚 コストコ イナゲヤ いなげや ハナマサ ビッグエー セイユウ ダイエー セブン-イレブン 7-eleven seveneleven lawson familymart ナチュラルローソン セイコーマート ポプラ ヤマザキショップ コンビニ aeon ザ・ビッグ マックスバリユ マイバスケツト ピーコックストア peacock ok株式会社 オ-ケ- summit 東武ストア 京王ストア 小田急oxストア 京急ストア 相鉄ローゼン いなげや コモディイイダ マミーマート エコス ベイシア ヤマナカ バロー ロヂャース ラ・ムー ラムー ドンキ生鮮 ジャパンミート ロピア lopia 紀ノ国屋 明治屋 クイーンズ伊勢丹 北野エース ジュピターコーヒー 関西スーパー 平和堂 イズミヤ ゆめタウン ハローズ マルナカ サンリブ 阪急オアシス フレスタ マルショク ハローデイ タイヨー ヨークマート ヨークベニマル ヨークフーズ ウオロク 原信 リオンドール アークス ラルズ コープさっぽろ とくし丸 オイシックス oisix らでぃっしゅ パルシステム ネットスーパー 食品 フーズ フード 食料 市場 八百屋 魚屋 肉屋 米店 酒店 酒屋 リカー やまや カクヤス ベーカリ- 木村屋 アンデルセン ポンパドウル ドンク ヴィドフランス ビ-ドフランス 製パン ケーキ 洋菓子 和菓子 菓子 シャトレーゼ 不二家 コージーコーナー おかしのまちおか'],
 ].map(([c, s]) => [c, s.split(' ').map((w) => {
   const n = fold(w);
   const short = /^[a-z]{1,3}$/.test(n) && new RegExp(`(^|[^a-z])${n}([^a-z]|$)`); // 短い英字は単語としてだけ当てる
@@ -79,7 +179,7 @@ function classify(name, rules) {
   for (const [c, tests] of WORDS) if (tests.some((t) => t(n))) return c;
   return '未分類';
 }
-module.exports = { CATEGORIES, LOCKED, INCOME, norm, fold, shopKey, classify };
+module.exports = { subsOf, EATOUT, OLD, big, renew, CATEGORIES, LOCKED, INCOME, norm, fold, shopKey, classify };
 };
 M['calendar'] = (module) => {
 // 投信の約定日の予測。日付は 'YYYY-MM-DD'。
@@ -182,7 +282,7 @@ function debitDate(date) {
 
 const blank = () => ({
   version: 1, nextTx: 1, nextRec: 1, tx: [], seen: [], mails: [], rules: [], recs: [], funds: [], buys: [], lots: [], buyDay: null, payBank: {}, priceAt: 0,
-  settings: { foodBudget: 40000, includeEatingOut: true }, categories: [...C.CATEGORIES],
+  settings: { foodBudget: 40000, includeEatingOut: true }, categories: [...C.CATEGORIES], subs: C.subsOf(), cats: 2,
   accounts: ACCOUNTS.map(([id, name, type]) => ({ id, name, type, an_amount: null, an_date: null, an_id: null })),
 });
 
@@ -199,6 +299,7 @@ class Ledger {
     data.funds ??= []; data.buys ??= []; data.lots ??= []; data.buyDay ??= null; data.tsumi ??= TSUMI[0].name; data.dayUsed ??= 12; data.spots ??= []; data.nextSpot ??= 1; if (typeof data.payBank !== 'object' || !data.payBank) data.payBank = {}; // 前の版は全部のカードで1つだったので、カードごとの初めの口座から選び直す
     for (const f of data.funds) { f.from ??= data.accounts.find((a) => a.id === 'rakutensec').an_date || ymd(new Date()); f.plan ??= null; }
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
+    if (data.cats !== 2) this.renewCats(data);
     for (const t of data.tx) if (t.kind === 'out' && !t.fixed && t.category === '未分類') t.category = this.classify(t.merchant); // お店の言葉が増えたら、まだ分かれていない分も分ける
     this.pair();
   }
@@ -216,24 +317,57 @@ class Ledger {
     this.d.settings = { foodBudget, includeEatingOut: Boolean(includeEatingOut) };
   }
   categories() { return [...this.d.categories]; }
-  classify(name) { const c = C.classify(name, this.d.rules); return this.d.categories.includes(c) ? c : '未分類'; } // 名前を変えたり消したりした分類には入れない
-  addCategory(n) { this.d.categories.splice(this.d.categories.indexOf('その他'), 0, n); }
-  saveCategory({ old, name }) {
-    const n = text(name, 20), d = this.d;
+  // 'c' は「大カテゴリ」か「大カテゴリ/小カテゴリ」
+  hasCat(c) { const [b, s, ...x] = String(c ?? '').split('/'); return !x.length && this.d.categories.includes(b) && (s === undefined || this.d.subs[b].includes(s)); }
+  // 消した小カテゴリは大カテゴリに、消した(名前を変えた)大カテゴリは未分類にする
+  fit(c) { return this.hasCat(c) ? c : this.d.categories.includes(C.big(c)) ? C.big(c) : '未分類'; }
+  classify(name) { return this.fit(C.classify(name, this.d.rules)); }
+  addCategory(n) { this.d.categories.splice(this.d.categories.indexOf('その他'), 0, n); this.d.subs[n] = []; }
+  // 前の版の分類を、大カテゴリと小カテゴリに直す。自分で足した分類は大カテゴリとして残す
+  renewCats(d) {
+    const own = (d.categories || []).filter((c) => !C.OLD.includes(c)).map((c) => [c, c.replaceAll('/', '・')]), mine = new Map(own);
+    d.categories = [...C.CATEGORIES]; d.subs = C.subsOf(); d.cats = 2;
+    for (const [, c] of own) if (!d.categories.includes(c)) this.addCategory(c);
+    const to = (c) => mine.get(c) || C.renew(c);
+    // 手で決めた大カテゴリは変えない。お店の名前から小カテゴリがわかるときだけ足す
+    const finer = (c, name) => { const g = C.classify(name, []); return (!c.includes('/') && C.big(g) === c) || (c === C.EATOUT[0] && C.EATOUT.includes(g)) ? g : c; };
+    for (const r of d.rules) r.category = finer(to(r.category), r.name);
+    for (const r of d.recs) r.category = finer(to(r.category), r.name);
+    for (const t of d.tx) if (t.kind === 'out') {
+      const auto = !t.fixed && !mine.has(t.category) ? this.classify(t.merchant) : '未分類';
+      t.category = this.fit(auto !== '未分類' ? auto : finer(to(t.category), t.merchant));
+    }
+    for (const t of d.tx) if (t.kind === 'out' && t.cancels && !t.fixed) t.category = d.tx.find((o) => o.id === t.cancels)?.category || t.category;
+  }
+  // old: 名前を変える分類(なければ追加)。parent: 小カテゴリを足す大カテゴリ
+  saveCategory({ old, name, parent }) {
+    const n = text(name, 20), d = this.d, [b, s] = String(old || parent || '').split('/');
     must(n && n !== '振替' && !C.INCOME.includes(n), '分類の名前を入れてね');
+    must(!n.includes('/'), '名前に「/」は使えないよ');
+    if (parent || s !== undefined) { // 小カテゴリ
+      must(d.categories.includes(b) && b !== '未分類' && (!old || this.hasCat(old)), 'その分類は見つからないよ');
+      if (n === s) return;
+      must(!d.subs[b].includes(n) && n !== b, '同じ名前の分類があるよ');
+      if (!old) { const i = d.subs[b].indexOf('その他'); d.subs[b].splice(i < 0 ? d.subs[b].length : i, 0, n); return; }
+      must(!C.EATOUT.includes(old), 'この名前は食費の計算で使うから変えられないよ');
+      d.subs[b][d.subs[b].indexOf(s)] = n; this.moveCat((c) => (c === old ? `${b}/${n}` : c)); return;
+    }
     if (n === old) return;
     must(!d.categories.includes(n), '同じ名前の分類があるよ');
     if (!old) { this.addCategory(n); return; }
     must(d.categories.includes(old) && !C.LOCKED.includes(old), 'この分類は変えられないよ');
-    d.categories[d.categories.indexOf(old)] = n;
-    for (const x of [...d.tx.filter((t) => t.kind === 'out'), ...d.rules, ...d.recs]) if (x.category === old) x.category = n;
+    d.categories[d.categories.indexOf(old)] = n; d.subs[n] = d.subs[old]; delete d.subs[old];
+    this.moveCat((c) => (C.big(c) === old ? n + c.slice(old.length) : c));
   }
+  moveCat(fn) { const d = this.d; for (const x of [...d.tx.filter((t) => t.kind === 'out'), ...d.rules, ...d.recs]) x.category = fn(x.category); }
+  // 小カテゴリを消すと記録は大カテゴリに残る。大カテゴリを消すと「未分類」になる
   deleteCategory({ name }) {
-    const d = this.d;
-    must(d.categories.includes(name) && !C.LOCKED.includes(name), 'この分類は消せないよ');
-    d.categories = d.categories.filter((c) => c !== name); d.rules = d.rules.filter((r) => r.category !== name);
-    for (const t of d.tx) if (t.kind === 'out' && t.category === name) { t.category = '未分類'; t.fixed = 0; }
-    for (const r of d.recs) if (r.category === name) r.category = '未分類';
+    const d = this.d, [b, s] = String(name ?? '').split('/');
+    must(this.hasCat(name) && !C.LOCKED.includes(name), 'この分類は消せないよ');
+    if (s !== undefined) { d.subs[b] = d.subs[b].filter((x) => x !== s); this.moveCat((c) => (c === name ? b : c)); return; }
+    d.categories = d.categories.filter((c) => c !== name); delete d.subs[name]; d.rules = d.rules.filter((r) => C.big(r.category) !== name);
+    for (const t of d.tx) if (t.kind === 'out' && C.big(t.category) === name) { t.category = '未分類'; t.fixed = 0; }
+    for (const r of d.recs) if (C.big(r.category) === name) r.category = '未分類';
   }
   forget({ merchant }) { this.d.rules = this.d.rules.filter((r) => r.merchant !== merchant); }
 
@@ -524,7 +658,7 @@ class Ledger {
         if (kind === 'old') { // 前の家計簿からの引っこし
           const find = (n) => accs.find((a) => C.norm(a.name) === C.norm(n))?.id || (n === 'クレジットカード' ? 'card' : '');
           r.src = find(srcName); r.dst = find(dstName);
-          if (r.kind === 'out' && r.category && !this.d.categories.includes(r.category)) this.addCategory(r.category);
+          if (r.kind === 'out' && r.category) { r.category = C.renew(r.category); if (!this.hasCat(r.category)) { r.category = r.category.replaceAll('/', '・'); if (!this.hasCat(r.category)) this.addCategory(r.category); } }
         }
         const base = externalId ? `id|${externalId}` : [r.kind || 'out', r.date, r.amount, C.norm(r.merchant)].join('|');
         const n = (count.get(base) || 0) + 1;
@@ -552,7 +686,7 @@ class Ledger {
     must(ids.includes(src) && ids.includes(dst), '口座が見つからないよ');
     must(kind !== 'move' || src !== dst, '移動元と移動先に別の口座を選んでね');
     const category = kind === 'move' ? '' : b.category;
-    must(kind === 'move' || (kind === 'in' ? C.INCOME : this.d.categories).includes(category), '分類を選んでね');
+    must(kind === 'move' || (kind === 'in' ? C.INCOME.includes(category) : this.hasCat(category)), '分類を選んでね');
     return { kind, amount: b.amount, date: b.date, src, dst, category, merchant: text(b.merchant), memo: text(b.memo, 200) };
   }
   addManual(b) {
@@ -640,7 +774,7 @@ class Ledger {
     const name = text(b.name, 50);
     must(name, '内容を入れてね');
     must(money(b.amount) && b.amount > 0, '金額は1以上の整数で入れてね');
-    must(this.d.categories.includes(b.category), '分類を選んでね');
+    must(this.hasCat(b.category), '分類を選んでね');
     must(b.src === '' || this.d.accounts.some((a) => a.id === b.src), '口座が見つからないよ');
     must(Number.isInteger(b.day) && b.day >= 1 && b.day <= 31, '日にちを選んでね');
     const v = { name, amount: b.amount, category: b.category, src: b.src, day: b.day };
@@ -676,7 +810,7 @@ class Ledger {
     must(!month || validMonth(month), '月がおかしいよ');
     const k = C.norm(q);
     const l = this.sorted().filter((t) => (k ? C.norm(t.merchant + t.memo).includes(k) : !month || t.date.startsWith(month))
-      && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && t.category === category)));
+      && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && (category.endsWith('/') ? t.category === category.slice(0, -1) : t.category === category || C.big(t.category) === category))));
     return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
   isCard(id) { return this.d.accounts.some((a) => a.id === id && a.type === 'card'); }
@@ -742,12 +876,14 @@ class Ledger {
     const s = { ...this.d.settings }, today = ymd(now), current = today.slice(0, 7) === month;
     const sum = (kind, m, to = '31') => total(this.d.tx.filter((t) => t.kind === kind && t.date >= `${m}-01` && t.date <= `${m}-${to}`));
     const by = {};
-    for (const t of this.d.tx) if (t.kind === 'out' && t.date.startsWith(month)) by[t.category] = (by[t.category] || 0) + t.amount;
-    const spent = (by['食費'] || 0) + (s.includeEatingOut ? by['外食'] || 0 : 0), remaining = s.foodBudget - spent;
+    for (const t of this.d.tx) if (t.kind === 'out' && t.date.startsWith(month)) { const c = C.big(t.category); by[c] = (by[c] || 0) + t.amount; }
+    const spent = (by['食費'] || 0) - (s.includeEatingOut ? 0 : total(this.d.tx.filter((t) => t.kind === 'out' && t.date.startsWith(month) && C.EATOUT.includes(t.category)))), remaining = s.foodBudget - spent;
     const [y, m] = month.split('-').map(Number);
     const daysLeft = current ? new Date(y, m, 0).getDate() - now.getDate() + 1 : 0;
     const back = (i) => ymd(new Date(y, m - 1 - i, 1)).slice(0, 7);
-    const catsOf = (mo) => { const by = new Map(); for (const t of this.d.tx) if (t.kind === 'out' && t.date.startsWith(mo)) { const c = by.get(t.category) || { name: t.category, total: 0, count: 0 }; c.total += t.amount; c.count++; by.set(t.category, c); } return [...by.values()].sort((a, b) => b.total - a.total); };
+    const tally = (list, key) => { const by = new Map(); for (const t of list) { const k = key(t), c = by.get(k) || { name: k, total: 0, count: 0 }; c.total += t.amount; c.count++; by.set(k, c); } return [...by.values()].sort((a, b) => b.total - a.total); };
+    // subs: 小カテゴリごと。「食費/」は小カテゴリを決めていない分
+    const catsOf = (mo) => { const l = this.d.tx.filter((t) => t.kind === 'out' && t.date.startsWith(mo)); return tally(l, (t) => C.big(t.category)).map((c) => ({ ...c, subs: tally(l.filter((t) => C.big(t.category) === c.name), (t) => (t.category.includes('/') ? t.category : `${t.category}/`)) })); };
     const out = sum('out', month), income = sum('in', month);
     const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: this.gainOf(a, today), balance: this.balance(a, today), auto: a.id === 'rakutensec' && a.an_amount === null, builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
     const known = accounts.filter((a) => a.type !== 'card' && a.balance !== null), hasSec = known.some((a) => a.id === 'rakutensec');
@@ -757,7 +893,7 @@ class Ledger {
     // 全体の資産 = 口座の残高 − カードの使用分。残高を1つも入れていないうちは出さない
     const cards = this.d.accounts.filter((a) => a.type === 'card').map((a) => { const u = this.cardUse(a.id, now); return { id: a.id, name: a.name, total: u.total, next: u.bills[0]?.date || '', late: u.bills.some((b) => b.late) }; });
     return {
-      month, today, settings: s, categories: this.categories(), locked: C.LOCKED, income: C.INCOME,
+      month, today, settings: s, categories: this.categories(), subs: this.d.subs, fixedSubs: C.EATOUT, locked: C.LOCKED, income: C.INCOME,
       total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
       food: { spent, remaining, daysLeft, perDay: daysLeft ? Math.max(0, Math.floor(remaining / daysLeft)) : null },
       unsorted: by['未分類'] || 0, unknown: this.unknown(),
@@ -967,7 +1103,6 @@ function readTrades(body, col, bad, _, { date }) {
 }
 
 // 前の「わたしの家計簿」から書き出した表
-const OLDCAT = { '外食・カフェ': '外食' };
 function readOld(body, col, bad) {
   const c = { d: col('日付'), n: col('内容'), c: col('分類'), a: col('金額'), f: col('出どころ'), t: col('入り先'), m: col('メモ') };
   const records = body.map((r, i) => {
@@ -975,7 +1110,7 @@ function readOld(body, col, bad) {
     if (!date || !amount) bad(i);
     const kind = cat === '振替' ? 'move' : ['給与・報酬', 'ポイント', 'その他の収入'].includes(cat) || (!r[c.f] && r[c.t]) ? 'in' : 'out';
     const rec = { kind, date, amount, merchant: cleanName(r[c.n]), memo: cleanName(r[c.m]), srcName: r[c.f] || '', dstName: r[c.t] || '' };
-    if (kind !== 'move' && cat && cat !== '未分類') rec.category = OLDCAT[cat] || cat;
+    if (kind !== 'move' && cat && cat !== '未分類') rec.category = cat;
     return rec;
   });
   return { kind: 'old', records };
@@ -1487,6 +1622,10 @@ const accOpts = (value, blank = '選ばない') => options([['', blank], ...D.ac
 const signed = (n) => `${n > 0 ? '+' : ''}${yen(n)}`;
 const accName = (id) => D.accounts.find((a) => a.id === id)?.name || '';
 const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts); sel.value = v; if (sel.selectedIndex < 0) sel.selectedIndex = 0; };
+// 分類は「大カテゴリ/小カテゴリ」。同じ名前の小カテゴリが2つ以上あるものは、大カテゴリも書く
+const catName = (c) => { const [b, s] = c.split('/'); return s === undefined ? b : s ? `${b} › ${s}` : `${b}(小カテゴリなし)`; };
+const subName = (c) => { const [b, s] = c.split('/'); return s === 'その他' || D.categories.includes(s) || D.categories.filter((x) => D.subs[x].includes(s)).length > 1 ? `${s}(${b})` : s; };
+const catOptions = (value, skip) => D.categories.filter((c) => c !== skip).map((c) => (D.subs[c].length ? el('optgroup', { label: c }, ...options([[c, c], ...D.subs[c].map((s) => [`${c}/${s}`, subName(`${c}/${s}`)])], value)) : options([[c, c]], value)[0]));
 const none = (t) => el('p', { className: 'note', textContent: t });
 function bars(box, rows, click) {
   const max = Math.max(1, ...rows.map((r) => r.value));
@@ -1534,9 +1673,9 @@ function draw() {
     D.assets === null ? none('口座を押して今の残高を入れると、全体の資産が出るよ。') : line('全体の資産', D.accounts.some((a) => a.type !== 'card' && a.balance === null) ? '残高を入れた口座だけで計算してるよ' : D.accounts.some((a) => a.auto) ? '楽天証券は記録に入ってる分だけで計算してるよ' : '', yen(D.assets), null, 'sum'));
 
   keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.filter((a) => a.type !== 'invest').map((a) => [a.id, a.name])]));
-  keep($('fc'), options([['', 'すべて'], ...D.categories.map((c) => [c, c]), ['@in', '収入'], ['@move', '振替']]));
+  keep($('fc'), [...options([['', 'すべて']]), ...catOptions(), ...options([['@in', '収入'], ['@move', '振替']])]);
   $('shopBox').hidden = view !== 'home' || !D.unknown.length;
-  $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('select', { ariaLabel: `${s.name}の分類` }, ...options([['', '選んでね'], ...D.categories.filter((c) => c !== '未分類').map((c) => [c, c])]));
+  $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('select', { ariaLabel: `${s.name}の分類` }, ...options([['', '選んでね']]), ...catOptions('', '未分類'));
     sel.onchange = () => { const category = sel.value; sel.blur(); if (category) act('/api/category', { id: s.id, category }); };
     return el('div', { className: 'line' }, el('span', { textContent: s.name }, el('small', { textContent: `${s.count}件・${yen(s.total)}` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
   $('sameBox').hidden = !D.same.length;
@@ -1545,12 +1684,12 @@ function draw() {
     el('button', { textContent: '同じもの', onclick: () => act('/api/same', { id: t.id, same: true }) }), el('button', { textContent: '別のもの', onclick: () => act('/api/same', { id: t.id, same: false }) }))));
 
   if (!$('settings').contains(document.activeElement)) { $('budget').value = st.foodBudget.toLocaleString('ja-JP'); $('eatOut').checked = st.includeEatingOut; }
-  $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${r.category}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('まだないよ。')]));
+  $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${catName(r.category)}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('まだないよ。')]));
   if (document.activeElement !== $('buyDay')) $('buyDay').replaceChildren(...dayOpts()); $('planless').hidden = !D.planless;
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), funds = D.funds.filter((f) => !(auto && f.guess));
   $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
-  $('catset').replaceChildren(...D.categories.map((c) => (D.locked.includes(c) ? el('button', { textContent: c, disabled: true, title: '計算で使うから変えられないよ' }) : el('button', { textContent: c, onclick: () => catForm(c) }))));
-  $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${r.category}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
+  $('catset').replaceChildren(...D.categories.map((c) => (c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'))));
+  $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
 // 画面を切りかえる。iPhoneの「戻る」の動きでも帰れるように、ブラウザの履歴に1つずつ足す(y=戻ったときの位置)
@@ -1576,15 +1715,17 @@ function drawPage() {
   if (!page.cat) {
     return put(`${jpMonth(page.month)}の支出`, yen(m.total), '分類を押すと、使った記録が出るよ。', '分類ごと', m.cats.length ? m.cats.map((c) => line(c.name, small(`${c.count}件`, m.total > 0 && c.total > 0 && `${Math.round(c.total / m.total * 100)}%`), yen(c.total), () => open({ month: page.month, cat: c.name }), 'go')) : [none('この月の支出はまだないよ。')]);
   }
-  put(page.cat, yen(m.cats.find((c) => c.name === page.cat)?.total || 0), small(jpMonth(page.month), `${more.count}件`), '使った記録', [
-    ...(more.count ? more.items.map((t) => line(shop(t), small(md(t.date), accName(t.src), CANCELS[t.cancel], t.memo), yen(t.amount), () => txForm(t))) : [none('この分類の記録はもうないよ。')]),
+  const top = m.cats.find((c) => c.name === page.cat.split('/')[0]), sub = page.cat.includes('/'), cur = sub ? top?.subs.find((c) => c.name === page.cat) : top;
+  const parts = !sub && top && (top.subs.length > 1 || !top.subs[0].name.endsWith('/')) ? [...top.subs.map((c) => line(c.name.split('/')[1] || '小カテゴリなし', small(`${c.count}件`, top.total > 0 && c.total > 0 && `${Math.round(c.total / top.total * 100)}%`), yen(c.total), () => open({ month: page.month, cat: c.name }), 'go')), el('h2', { textContent: '使った記録' })] : [];
+  put(catName(page.cat), yen(cur?.total || 0), small(jpMonth(page.month), `${more.count}件`), parts.length ? '小カテゴリごと' : '使った記録', [...parts,
+    ...(more.count ? more.items.map((t) => line(shop(t), small(md(t.date), !sub && t.category.split('/')[1], accName(t.src), CANCELS[t.cancel], t.memo), yen(t.amount), () => txForm(t))) : [none('この分類の記録はもうないよ。')]),
     ...(more.count > more.items.length ? [none(`新しい${more.items.length}件だけ出してるよ。`)] : [])]);
 }
 function drawCard(put) {
   const sel = el('select', { onchange: () => { const id = sel.value; sel.blur(); act('/api/paybank', { card: page.card, id }); } }, ...options(D.accounts.filter((a) => a.type === 'bank').map((a) => [a.id, a.name]), more.bank));
   const rows = more.bills.flatMap((b) => [el('p', { className: 'mhead' }, el('b', { textContent: `${md(b.date)}ごろ引き落とし` }), el('span', { textContent: yen(b.total) })),
     ...(b.late ? [none(`${accName(more.bank)}の残高がこの日より前のままだから、まだ引いてあるよ。CSVを入れるか残高を直すと、ここから消えるよ。`)] : []),
-    ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : t.category, CANCELS[t.cancel], t.memo), yen(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
+    ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : catName(t.category), CANCELS[t.cancel], t.memo), yen(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
   put(`${accName(page.card)}の使用分`, yen(-more.total || 0), 'まだ引き落とされてない分。家計簿に入ってる記録から出してるよ。分割やリボも全額で数えるよ', '引き落としの日ごと', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('まだ引き落とされてない分はないよ。')])]);
 }
 // 証券で、残高に足していない(足した)分の下に出す行
@@ -1624,7 +1765,7 @@ function drawAcc(put) {
   for (const t of more.items) {
     if (t.day.slice(0, 7) !== mo) { mo = t.day.slice(0, 7); const s = more.months[mo]; rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: `入 ${yen(s.in)}・出 ${yen(s.out)}` }))); }
     const other = accName(t.src === a.id ? t.dst : t.src);
-    const what = t.kind === 'move' ? (other ? `${other}${t.delta < 0 ? 'へ' : 'から'}` : '振替') : t.category;
+    const what = t.kind === 'move' ? (other ? `${other}${t.delta < 0 ? 'へ' : 'から'}` : '振替') : catName(t.category);
     rows.push(line(shop(t), small(t.day === t.date || a.id !== 'rakutensec' || t.src !== 'card' ? md(t.day) : `${md(t.date)}にカード払い → ${md(t.day)}約定`, what, t.plan && `${md(t.plan)}ごろに買う予定`, CANCELS[t.cancel], t.memo), signed(t.delta), () => txForm(t), t.delta > 0 ? 'plus' : ''));
     if (t.extra) rows.push(extraRow(a, t));
   }
@@ -1640,7 +1781,7 @@ function drawList({ count, items }) {
   $('items').replaceChildren(...items.map((t) => {
     const cat = el('td');
     if (t.kind === 'out') {
-      const sel = el('select', { ariaLabel: '分類' }, ...options(D.categories.map((c) => [c, c]), t.category));
+      const sel = el('select', { ariaLabel: '分類' }, ...catOptions(t.category));
       sel.onchange = () => { sel.blur(); act('/api/category', { id: t.id, category: sel.value }); };
       cat.append(sel);
       if (t.category === '未分類') cat.append(' ', el('button', { textContent: '食費にする', onclick: () => act('/api/category', { id: t.id, category: '食費' }) }));
@@ -1677,7 +1818,7 @@ function txForm(t) {
   const pick = (k) => {
     kind = k; seg.forEach((b, i) => { b.ariaPressed = String(['out', 'in', 'move'][i] === k); });
     fc.hidden = k === 'move'; fs.hidden = k === 'in'; fd.hidden = k === 'out';
-    cat.replaceChildren(...options((k === 'in' ? D.income : D.categories).map((c) => [c, c]), t?.kind === k ? t.category : k === 'in' ? 'その他の収入' : '食費'));
+    { const v = t?.kind === k ? t.category : k === 'in' ? 'その他の収入' : '食費'; cat.replaceChildren(...(k === 'in' ? options(D.income.map((c) => [c, c]), v) : catOptions(v))); }
   };
   pick(kind);
   const value = () => { const n = num(amount); return back && n !== null ? -Math.abs(n) : n; };
@@ -1721,15 +1862,26 @@ async function fundForm(f) {
     f && { ask: `${f.name}を消す？値段を自動で取らなくなるよ。残高はそのまま残るよ。`, path: '/api/fund/delete', data: { id: f.id } });
 }
 function recForm(r) {
-  const name = input(r?.name, { placeholder: '家賃' }), amount = amountInput(r?.amount), cat = el('select', {}, ...options(D.categories.map((c) => [c, c]), r?.category || '家賃・住居')), src = el('select', {}, ...accOpts(r?.src));
+  const name = input(r?.name, { placeholder: '家賃' }), amount = amountInput(r?.amount), cat = el('select', {}, ...catOptions(r?.category || (D.categories.includes('住宅') ? D.subs['住宅'].includes('家賃') ? '住宅/家賃' : '住宅' : 'その他'))), src = el('select', {}, ...accOpts(r?.src));
   const day = el('select', {}, ...options(Array.from({ length: 31 }, (_, i) => [String(i + 1), `${i + 1}日`]), String(r?.day || 27))), start = el('select', {}, ...options([['0', '今月から'], ['1', '来月から']]));
   openForm('毎月の支払い', [field('内容', name), field('金額(円)', amount), field('分類', cat), field('支払う口座', src), field('毎月何日', day), ...(r ? [] : [field('いつから', start)]), none(`31日などがない月は月末に記録するよ。${r ? '変えた内容は、次に記録する分から使うよ。' : ''}`)],
     () => ['/api/rec/save', { id: r?.id, name: name.value, amount: num(amount), category: cat.value, src: src.value, day: Number(day.value), nextMonth: start.value === '1' }],
     r && { ask: `${r.name}を消す？もう記録した分は残るよ。`, path: '/api/rec/delete', data: { id: r.id } });
 }
+// 大カテゴリの画面。小カテゴリを足す・直す・消すのもここから
 function catForm(c) {
-  const name = input(c);
-  openForm(c ? '分類を変える' : '分類を追加', [field('名前', name)], () => ['/api/category/save', { old: c, name: name.value }], c && { ask: `${c}を消す？この分類の記録は「未分類」になるよ。`, path: '/api/category/delete', data: { name: c } });
+  const lock = D.locked.includes(c), name = input(c, { disabled: lock });
+  const next = (fn) => () => { dlg.close(); fn(); };
+  openForm(c || '大カテゴリを追加', [field('名前', name), ...(lock ? [none('ここは計算で使うから、名前を変えたり消したりはできないよ。小カテゴリは変えられるよ。')] : []),
+    ...(c ? [el('div', { className: 'subs' }, el('b', { textContent: '小カテゴリ' }), ...D.subs[c].map((s) => el('div', { className: 'line' }, el('span', { textContent: s }), el('span', { className: 'btns' },
+      ...(D.fixedSubs.includes(`${c}/${s}`) ? [] : [el('button', { type: 'button', textContent: '直す', ariaLabel: `${s}を直す`, onclick: next(() => subForm(c, s)) })]),
+      el('button', { type: 'button', className: 'del', textContent: '消す', ariaLabel: `${s}を消す`, onclick: async () => { if (!confirm(`${s}を消す？この記録は「${c}」に残るよ。`)) return; dlg.close(); await act('/api/category/delete', { name: `${c}/${s}` }); if ($('error').hidden) catForm(c); } })))),
+      el('button', { type: 'button', textContent: '小カテゴリを追加', onclick: next(() => subForm(c)) }))] : [])],
+  () => ['/api/category/save', { old: c, name: name.value }], c && !lock && { ask: `${c}を消す？中の小カテゴリも消えて、この分類の記録は「未分類」になるよ。`, path: '/api/category/delete', data: { name: c } });
+}
+function subForm(c, s) {
+  const name = input(s);
+  openForm(s ? `${c} › ${s}` : `${c}に小カテゴリを追加`, [field('名前', name)], () => ['/api/category/save', s ? { old: `${c}/${s}`, name: name.value } : { parent: c, name: name.value }]);
 }
 
 // ---- 操作 ----
@@ -1740,7 +1892,7 @@ async function quick(category) {
   if (!amount) { fail(new Error('先に金額を入れてね')); $('amount').focus(); return; }
   if (await act('/api/add', { kind: 'out', amount, category, src: $('quickSrc').value, date: $('date').value })) { $('amount').value = ''; $('quickSrc').value = ''; $('date').value = D.today; $('amount').focus(); }
 }
-for (const c of ['食費', '外食', '日用品', 'その他']) $('quickCats').append(el('button', { type: 'button', textContent: c, onclick: () => quick(c) }));
+for (const c of ['食費', '食費/外食', '日用品', 'その他']) $('quickCats').append(el('button', { type: 'button', textContent: c.split('/').pop(), onclick: () => { const b = c.split('/'); quick(b[1] && !D.subs[b[0]].includes(b[1]) ? b[0] : D.categories.includes(b[0]) ? c : '未分類'); } }));
 $('quick').onsubmit = (e) => { e.preventDefault(); quick('食費'); }; // Enterは食費
 $('settings').onsubmit = async (e) => {
   e.preventDefault(); document.activeElement?.blur();
