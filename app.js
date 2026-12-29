@@ -912,6 +912,12 @@ class Ledger {
     }
     return [...m.values()].sort((a, b) => b.count - a.count || b.total - a.total);
   }
+  // 同じお店の今までの支出(全部の月)
+  shop({ name = '' }) {
+    const key = C.shopKey(name), mine = own(new Map(this.d.tx.map((t) => [t.id, t]))), l = key ? this.sorted().filter((t) => t.kind === 'out' && C.shopKey(t.merchant) === key) : [], months = {};
+    for (const t of l) { const m = t.date.slice(0, 7); months[m] = (months[m] || 0) + mine(t); }
+    return { count: l.length, total: l.reduce((n, t) => n + mine(t), 0), months, items: l.slice(0, 300).map((t) => this.view(t)) };
+  }
   summary(month, now = new Date()) {
     must(validMonth(month), '月がおかしいよ');
     const s = { ...this.d.settings }, today = ymd(now), current = today.slice(0, 7) === month;
@@ -1584,6 +1590,7 @@ window.kakeibo = {
       if (data) return (await actions[path](data)) ?? {};
       const url = new URL(path, HERE), p = Object.fromEntries(url.searchParams);
       if (url.pathname === '/api/search') return ledger.search(p);
+      if (url.pathname === '/api/shop') return ledger.shop(p);
       if (url.pathname === '/api/card') return ledger.card(p);
       if (url.pathname === '/api/history') return ledger.history(p);
       return { ...ledger.summary(p.month || ymd(new Date()).slice(0, 7)), log, mail: { status, connected: practice || Boolean(token) } };
@@ -1690,7 +1697,7 @@ async function load(force) {
     const first = !D; D = d; month = d.month;
     const list = view === 'flow' ? await api(`/api/search?${query()}`) : null;
     if (view === 'page' && page.acc && !d.accounts.some((a) => a.id === page.acc)) view = page.from || 'home'; // 消した口座
-    more = view !== 'page' ? null : page.card ? await api(`/api/card?${new URLSearchParams({ id: page.card })}`) : page.acc ? await api(`/api/history?${new URLSearchParams({ account: page.acc, limit: accLimit })}`) : page.cat ? await api(`/api/search?${new URLSearchParams({ month: page.month, category: page.cat })}`) : null;
+    more = view !== 'page' ? null : page.shop ? await api(`/api/shop?${new URLSearchParams({ name: page.shop })}`) : page.card ? await api(`/api/card?${new URLSearchParams({ id: page.card })}`) : page.acc ? await api(`/api/history?${new URLSearchParams({ account: page.acc, limit: accLimit })}`) : page.cat ? await api(`/api/search?${new URLSearchParams({ month: page.month, category: page.cat })}`) : null;
     const s = JSON.stringify([d, list, view, page, more]);
     if (!force && s === last) return;
     last = s; if (first) $('date').value = d.today;
@@ -1772,7 +1779,7 @@ function draw() {
   keep($('fc'), [...options([['', 'すべて']]), ...catOptions(), ...options([['@in', '収入'], ['@move', '振替']])]);
   $('shopBox').hidden = view !== 'flow' || !D.unknown.length;
   $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('button', { type: 'button', className: 'choose', ariaLabel: `${s.name}の分類を選ぶ`, ariaHasPopup: 'dialog', textContent: '選んでね ›', onclick: () => openCats({ title: s.name, done: (category) => act('/api/category', { id: s.id, category }) }) });
-    return el('div', { className: 'line' }, el('span', { textContent: s.name }, el('small', { textContent: `${s.count}件・${yen(s.total)}` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
+    return el('div', { className: 'line' }, el('button', { type: 'button', className: 'peek', ariaLabel: `${s.name}の履歴を見る`, onclick: () => open({ shop: s.name }) }, el('span', { textContent: s.name }), el('small', { textContent: `${s.count}件・${yen(s.total)} ›` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
   $('sameBox').hidden = view !== 'flow' || !D.same.length;
   $('same').replaceChildren(...D.same.map((t) => el('li', {},
     el('span', { textContent: `${yen(t.amount)}: ${md(t.date)} ${t.merchant || '(名前なし)'} と ${md(t.maybeSame.date)} ${t.maybeSame.merchant || '(名前なし)'}` }),
@@ -1803,7 +1810,8 @@ const jpMonth = (m) => `${m.slice(0, 4)}年${Number(m.slice(5))}月`;
 const shop = (t) => t.merchant || (t.status === '速報' ? '(お店の名前待ち)' : '(名前なし)');
 function drawPage() {
   const put = (title, amount, sub, head, rows) => { $('pTitle').textContent = title; $('pAmount').textContent = amount; $('pSub').textContent = sub; $('pHead').textContent = head; $('pItems').replaceChildren(...rows); };
-  $('pEdit').hidden = !page.acc || Boolean(page.fund);
+  $('pEdit').hidden = !(page.acc || page.shop) || Boolean(page.fund);
+  if (page.shop) return drawShop(put);
   if (page.fund) return drawFund(put);
   if (page.card) return drawCard(put);
   if (page.acc) return drawAcc(put);
@@ -1853,6 +1861,16 @@ function drawFund(put) {
   put(f.name, f.nav ? yen(f.value) : '値段はまだ', small(f.gain !== null ? `評価損益 ${gainText(f.gain, f.cost)}` : !f.nav && '値段を自動で取れない投信だよ', `払った額 ${yen(f.cost)}`, f.nav && `${md(f.date)}の値段 ${yen(f.nav)}(1万口)`, f.like && LIKE), '買った記録(約定日ごと)', [
     ...(f.fit ? [] : [none('持ってる口数と、買った記録の合計が合ってないよ。取引履歴のCSV(期間は「すべて」)を入れ直してね。')]),
     ...f.lots.map((x) => line(`${x.date.replaceAll('-', '/')} 約定${f.guess || x.spot || x.paid ? '(予測)' : ''}`, small(x.paid && `${md(x.paid)}にカード払い`, x.bought && `${md(x.bought)}に買った`, `買った値段 ${yen(x.nav)}`, `${x.units.toLocaleString('ja-JP')}口`, `払った額 ${yen(x.yen)}`), x.value === null ? '—' : yen(x.value), x.spot ? () => spotForm(D.spots.find((s) => s.id === x.spot)) : null, x.spot ? 'go' : '', gainTag(x.gain, x.yen)))]);
+}
+function drawShop(put) {
+  const rows = [], t0 = more.items.find((t) => t.category === '未分類') || more.items[0]; let mo = '';
+  $('pEdit').hidden = !t0; $('pEdit').textContent = '分類を選ぶ'; $('pEdit').onclick = () => openCats({ value: t0.category, title: page.shop, done: (category) => act('/api/category', { id: t0.id, category }) });
+  for (const t of more.items) {
+    if (t.date.slice(0, 7) !== mo) { mo = t.date.slice(0, 7); rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: yen(more.months[mo]) }))); }
+    rows.push(line(shop(t), small(md(t.date), catName(t.category), accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t)));
+  }
+  if (more.count > more.items.length) rows.push(none(`新しい${more.items.length}件だけ出してるよ。`));
+  put(page.shop, yen(more.total), `今までに${more.count}件`, '今までの履歴', rows.length ? rows : [none('このお店の記録はもうないよ。')]);
 }
 function drawAcc(put) {
   const a = D.accounts.find((x) => x.id === page.acc), rows = []; let mo = '';
