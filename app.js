@@ -2070,7 +2070,7 @@ function drawQuick() {
   if (!list.includes(b)) qCat = list[0]; else if (s && !D.subs[b].includes(s)) qCat = b;
   document.querySelectorAll('#qKind button').forEach((x) => { x.ariaPressed = String(x.dataset.kind === qKind); });
   $('qSplit').hidden = !out; $('qLabel').textContent = out ? '支出' : '収入'; $('qSrcLabel').textContent = out ? '払い方' : '入り先'; $('qSend').textContent = out ? '支出を入力する' : '収入を入力する';
-  const ways = ['cash', 'bank', 'pay'].flatMap((type) => D.accounts.filter((a) => a.type === type)); // カードで払った分はメールとCSVから入るので、ここには出さない
+  const ways = ['cash', 'pay'].flatMap((type) => D.accounts.filter((a) => a.type === type)); // カードや銀行の分はメールとCSVから入るので、ここには出さない(「くわしく入力」では選べる)
   keep($('quickSrc'), options([...(out && ways.length ? [] : [['', '選ばない']]), ...ways.map((a) => [a.id, a.name])]));
   if (qSrcOf !== qKind) { qSrcOf = qKind; $('quickSrc').value = out ? cashId() : ''; } // 最初と、支出⇔収入を切りかえたとき
   $('qCatIcon').replaceChildren(icon(qCat.split('/')[0])); $('qCatText').textContent = qCat.replace('/', ' › '); drawDate();
