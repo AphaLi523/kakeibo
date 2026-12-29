@@ -1912,7 +1912,7 @@ function drawList({ count, items }) {
 }
 
 const txAsk = (t) => `${md(t.date)} ${shop(t)} ${yen(t.amount)} を削除する？元に戻せないよ。`;
-const txSwipe = (t, r) => swipe(r, () => confirm(txAsk(t)) && act('/api/delete', { id: t.id })); // 記録を右にスワイプで消す
+const txSwipe = (t, r) => swipe(r, () => confirm(txAsk(t)) && act('/api/delete', { id: t.id })); // 記録を左にスワイプで消す
 
 // ---- 入力画面 ----
 const dlg = $('dlg'), form = $('form');
@@ -2062,7 +2062,7 @@ function sortable(box, done) {
   box.addEventListener('touchmove', (e) => { if (d) e.preventDefault(); }, { passive: false }); // 動かしてる間は、画面を流さない
   box.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-sort]')) e.preventDefault(); });
 }
-// 右にスワイプしたら消す。離す前に戻せばやめられる
+// 左にスワイプしたら消す。離す前に戻せばやめられる
 const swipes = new WeakMap(), swipe = (r, del) => { r.classList.add('swipe'); swipes.set(r, del); return r; };
 let sw = null;
 document.addEventListener('pointerdown', (e) => {
@@ -2070,9 +2070,9 @@ document.addEventListener('pointerdown', (e) => {
   sw = { r, id: e.pointerId, x: e.clientX, y: e.clientY, on: false, go: false };
 });
 document.addEventListener('pointermove', (e) => {
-  if (!sw || e.pointerId !== sw.id) return; const dx = e.clientX - sw.x, dy = Math.abs(e.clientY - sw.y);
+  if (!sw || e.pointerId !== sw.id) return; const dx = sw.x - e.clientX /* 左に動かした長さ */, dy = Math.abs(e.clientY - sw.y);
   if (!sw.on) { if (dragging || dy > 10 || dx < -10) { sw = null; return; } if (dx < 12 || dx < dy * 1.5) return; sw.on = true; sw.r.classList.add('swiping'); }
-  const x = Math.max(0, dx - 12); sw.go = x > 90; sw.r.classList.toggle('far', sw.go); sw.r.style.transform = `translateX(${x}px)`;
+  const x = Math.max(0, dx - 12); sw.go = x > 90; sw.r.classList.toggle('far', sw.go); sw.r.style.transform = `translateX(${-x}px)`;
 });
 const swipeEnd = (ok) => (e) => {
   if (!sw || e.pointerId !== sw.id) return; const { r, on, go } = sw; sw = null; if (!on) return;
