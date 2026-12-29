@@ -1656,6 +1656,7 @@ const options = (list, value) => list.map(([v, n]) => el('option', { value: v, t
 const accOpts = (value, blank = '選ばない') => options([['', blank], ...D.accounts.map((a) => [a.id, a.name])], value);
 const signed = (n) => `${n > 0 ? '+' : ''}${yen(n)}`;
 const accName = (id) => D.accounts.find((a) => a.id === id)?.name || '';
+const cashId = () => (D.accounts.find((a) => a.id === 'cash') || D.accounts.find((a) => a.type === 'cash'))?.id || ''; // 手で入れる支出は、はじめから現金にしておく
 const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts); sel.value = v; if (sel.selectedIndex < 0) sel.selectedIndex = 0; };
 // 分類は「大カテゴリ/小カテゴリ」。同じ名前の小カテゴリが2つ以上あるものは、大カテゴリも書く
 const catName = (c) => { const [b, s] = c.split('/'); return s === undefined ? b : s ? `${b} › ${s}` : `${b}(小カテゴリなし)`; };
@@ -1860,7 +1861,7 @@ function txForm(t) {
   const seg = [['out', '支出'], ['in', '収入'], ['move', '振替']].map(([k, n]) => el('button', { type: 'button', textContent: n, onclick: () => pick(k) }));
   const pick = (k) => {
     kind = k; seg.forEach((b, i) => { b.ariaPressed = String(['out', 'in', 'move'][i] === k); });
-    fc.hidden = k === 'move'; fs.hidden = k === 'in'; fd.hidden = k === 'out';
+    fc.hidden = k === 'move'; fs.hidden = k === 'in'; fd.hidden = k === 'out'; if (!t) src.value = k === 'out' ? cashId() : '';
     { const v = t?.kind === k ? t.category : k === 'in' ? 'その他の収入' : '食費'; cat.replaceChildren(...(k === 'in' ? options(D.income.map((c) => [c, c]), v) : catOptions(v))); }
   };
   pick(kind);
@@ -1931,7 +1932,7 @@ function subForm(c, s) {
 async function go(v) { view = v; $('fc').value = ''; await load(true); scrollTo(0, 0); }
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { $('q').value = ''; go(b.dataset.view); }; });
 // 入力の画面
-let qKind = 'out', qCat = '食費', qTimer = 0;
+let qKind = 'out', qCat = '食費', qTimer = 0, qSrcOf = '';
 const qSay = (t, bad) => { clearTimeout(qTimer); $('qMsg').textContent = t; $('qMsg').className = bad ? 'bad' : ''; if (t) qTimer = setTimeout(() => { $('qMsg').textContent = ''; }, bad ? 6000 : 3000); };
 function drawQuick() {
   const out = qKind === 'out', list = out ? D.categories.filter((c) => c !== '未分類') : D.income, [b, s] = qCat.split('/');
@@ -1939,6 +1940,7 @@ function drawQuick() {
   document.querySelectorAll('#qKind button').forEach((x) => { x.ariaPressed = String(x.dataset.kind === qKind); });
   $('qLabel').textContent = out ? '支出' : '収入'; $('qSrcLabel').textContent = out ? '払い方' : '入り先'; $('qSend').textContent = out ? '支出を入力する' : '収入を入力する';
   keep($('quickSrc'), options([['', out ? 'カード・PayPay' : '選ばない'], ...D.accounts.filter((a) => a.type !== 'invest' && (out || a.type !== 'card')).map((a) => [a.id, a.name])]));
+  if (qSrcOf !== qKind) { qSrcOf = qKind; $('quickSrc').value = out ? cashId() : ''; } // 最初と、支出⇔収入を切りかえたとき
   $('qCatIcon').replaceChildren(icon(qCat.split('/')[0])); $('qCatText').textContent = qCat.replace('/', ' › '); drawDate();
 }
 // 分類を選ぶ画面。top がなければ大カテゴリ、あればその小カテゴリを並べる
@@ -1987,7 +1989,7 @@ $('quick').onsubmit = async (e) => {
   try {
     const ok = await act('/api/add', { kind: qKind, amount, merchant: $('qName').value, category: qCat, src: out ? acc : '', dst: out ? '' : acc, date: $('date').value });
     if (!ok) { qSay($('error').textContent, true); return; }
-    qSay(`${qCat.split('/').pop()} ${yen(amount)}を入れたよ`); $('amount').value = $('qName').value = ''; $('quickSrc').value = ''; $('date').value = D.today; drawDate(); document.activeElement?.blur();
+    qSay(`${qCat.split('/').pop()} ${yen(amount)}を入れたよ`); $('amount').value = $('qName').value = ''; $('quickSrc').value = out ? cashId() : ''; $('date').value = D.today; drawDate(); document.activeElement?.blur();
   } finally { $('qSend').disabled = false; }
 };
 $('settings').onsubmit = async (e) => {
