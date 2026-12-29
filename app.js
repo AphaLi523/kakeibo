@@ -1694,9 +1694,9 @@ function draw() {
   const pct = st.foodBudget ? Math.min(100, Math.max(0, food.spent / st.foodBudget * 100)) : 100;
   $('meterFill').style.width = `${pct}%`; $('meter').setAttribute('aria-label', `予算の${Math.round(pct)}%を使用`);
   $('unsorted').textContent = D.unsorted > 0 ? `まだ分けてない分が${yen(D.unsorted)}あるよ。全部食費だったら残りは${yen(food.remaining - D.unsorted)}。` : '';
-  document.body.classList.toggle('sub', !['home', 'flow'].includes(view)); document.body.classList.toggle('flow', view === 'flow'); if (view === 'page') drawPage();
+  document.body.classList.toggle('sub', view !== 'flow'); if (view === 'page') drawPage();
   const tab = view === 'page' ? page.from || 'home' : view;
-  $('vTitle').textContent = { svc: '口座・サービス', home: 'ホーム', flow: '収支', asset: '資産', set: '設定' }[tab]; drawMail();
+  $('vTitle').textContent = { svc: '口座・サービス', home: '入力', flow: '収支', asset: '資産', set: '設定' }[tab]; drawMail();
   for (const v of ['svc', 'home', 'flow', 'asset', 'set', 'page']) $(`v-${v}`).hidden = v !== view;
   document.querySelectorAll('[data-view]').forEach((b) => (b.dataset.view === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
 
@@ -1717,11 +1717,11 @@ function draw() {
 
   drawQuick();
   keep($('fc'), [...options([['', 'すべて']]), ...catOptions(), ...options([['@in', '収入'], ['@move', '振替']])]);
-  $('shopBox').hidden = view !== 'home' || !D.unknown.length;
+  $('shopBox').hidden = view !== 'flow' || !D.unknown.length;
   $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('select', { ariaLabel: `${s.name}の分類` }, ...options([['', '選んでね']]), ...catOptions('', '未分類'));
     sel.onchange = () => { const category = sel.value; sel.blur(); if (category) act('/api/category', { id: s.id, category }); };
     return el('div', { className: 'line' }, el('span', { textContent: s.name }, el('small', { textContent: `${s.count}件・${yen(s.total)}` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
-  $('sameBox').hidden = !D.same.length;
+  $('sameBox').hidden = view !== 'flow' || !D.same.length;
   $('same').replaceChildren(...D.same.map((t) => el('li', {},
     el('span', { textContent: `${yen(t.amount)}: ${md(t.date)} ${t.merchant || '(名前なし)'} と ${md(t.maybeSame.date)} ${t.maybeSame.merchant || '(名前なし)'}` }),
     el('button', { textContent: '同じもの', onclick: () => act('/api/same', { id: t.id, same: true }) }), el('button', { textContent: '別のもの', onclick: () => act('/api/same', { id: t.id, same: false }) }))));
@@ -1997,7 +1997,10 @@ async function sync() {
   if (D) drawMail();
 }
 function drawMail() {
-  $('mail').hidden = !(view === 'svc' || (view === 'home' && !D.mail.connected)); // つながっていれば、ホームでは場所を取らない
+  $('mail').hidden = view !== 'svc';
+  // 見てほしいものがある画面のボタンに、赤い点をつける
+  const dot = (v, on, say) => { const b = document.querySelector(`.dock [data-view=${v}]`); b.classList.toggle('dot', on); if (on) b.title = say; else b.removeAttribute('title'); };
+  dot('svc', !D.mail.connected, 'Gmailにつながってないよ'); dot('flow', D.unknown.length > 0 || D.same.length > 0, '確認してほしい記録があるよ');
   $('mailText').textContent = D.mail.status || 'まだ確認してないよ';
   $('link').hidden = D.mail.connected; $('syncNow').hidden = !D.mail.connected;
 }
