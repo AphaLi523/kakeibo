@@ -1,5 +1,5 @@
 // 電波がなくても開けるように、画面のファイルだけを端末に置く(お金のデータはここには入らない)
-const NAME = 'kakeibo-9cc67e2b8d49', FILES = ['./', 'app.js', 'config.js', 'style.css', 'icon.png', 'manifest.webmanifest'];
+const NAME = 'kakeibo-d4760d7c72fc', FILES = ['./', 'app.js', 'config.js', 'style.css', 'icon.png', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('kakeibo-') && k !== NAME).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
