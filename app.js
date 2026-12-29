@@ -1061,14 +1061,18 @@ function readPayPay(body, col, bad) {
     if (!date || (out === null && inn === null)) return bad(i, { 日付: r[c.d], 出金: r[c.out], 入金: r[c.in] });
     if (!yen || what.startsWith('ポイント')) return; // ポイントの獲得は数えない
     const how = String(r[c.how] || '').normalize('NFKC');
+    // ポイントはおまけとして数えない。ポイントだけなら飛ばし、「PayPayポイント (100円), PayPay残高 (400円)」のように額があれば、その分を引く
+    const pt = /PayPay\s*ポイント\s*(?:\(\s*([\d,]+)\s*円?\s*\))?/.exec(how), rest = pt ? how.replace(pt[0], '').replace(/[\s,、+\/]/g, '') : '';
+    const net = !pt ? yen : !rest ? 0 : yen - (toYen(pt[1] || '0') || 0);
+    if (net <= 0) return;
     const own = /PayPay\s*(カード|クレジット)/i.test(how) ? 'paypaycard' : /クレジット|VISA|Master|JCB|AMEX/i.test(how) ? 'card' : 'paypay';
     const name = cleanName(r[c.who]).replace(/^-$/, '') || what;
     let rec;
-    if (what.includes('チャージ') && inn) rec = { kind: 'move', amount: inn, src: '', dst: 'paypay' };
-    else if (what.includes('出金') && out) rec = { kind: 'move', amount: out, src: 'paypay', dst: '' };
-    else if (out) rec = { kind: 'out', amount: out, src: own };
-    else if (CANCEL.test(what)) rec = { kind: 'out', amount: -inn, src: own }; // 返金は支出から引く
-    else rec = { kind: 'in', amount: inn, dst: 'paypay' };
+    if (what.includes('チャージ') && inn) rec = { kind: 'move', amount: net, src: '', dst: 'paypay' };
+    else if (what.includes('出金') && out) rec = { kind: 'move', amount: net, src: 'paypay', dst: '' };
+    else if (out) rec = { kind: 'out', amount: net, src: own };
+    else if (CANCEL.test(what)) rec = { kind: 'out', amount: -net, src: own }; // 返金は支出から引く
+    else rec = { kind: 'in', amount: net, dst: 'paypay' };
     const id = String(r[c.id] || '').trim();
     if (id) rec.externalId = [id, what, yen].join('|'); // 照合用。保存するのはハッシュだけ
     records.push({ ...rec, date, merchant: name });
