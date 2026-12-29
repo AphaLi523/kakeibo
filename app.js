@@ -1931,20 +1931,30 @@ function subForm(c, s) {
 // ---- 操作 ----
 async function go(v) { view = v; $('fc').value = ''; await load(true); scrollTo(0, 0); }
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { $('q').value = ''; go(b.dataset.view); }; });
-// ホームの入力。大カテゴリを押すと、その段の下に小カテゴリが出る
+// 入力の画面
 let qKind = 'out', qCat = '食費', qTimer = 0;
 const qSay = (t, bad) => { clearTimeout(qTimer); $('qMsg').textContent = t; $('qMsg').className = bad ? 'bad' : ''; if (t) qTimer = setTimeout(() => { $('qMsg').textContent = ''; }, bad ? 6000 : 3000); };
 function drawQuick() {
   const out = qKind === 'out', list = out ? D.categories.filter((c) => c !== '未分類') : D.income, [b, s] = qCat.split('/');
   if (!list.includes(b)) qCat = list[0]; else if (s && !D.subs[b].includes(s)) qCat = b;
-  const top = qCat.split('/')[0], subs = out ? D.subs[top] : [], at = list.indexOf(top), pick = (c) => () => { qCat = c; drawQuick(); };
   document.querySelectorAll('#qKind button').forEach((x) => { x.ariaPressed = String(x.dataset.kind === qKind); });
   $('qLabel').textContent = out ? '支出' : '収入'; $('qSrcLabel').textContent = out ? '払い方' : '入り先'; $('qSend').textContent = out ? '支出を入力する' : '収入を入力する';
   keep($('quickSrc'), options([['', out ? 'カード・PayPay' : '選ばない'], ...D.accounts.filter((a) => a.type !== 'invest' && (out || a.type !== 'card')).map((a) => [a.id, a.name])]));
-  const tiles = list.map((c) => { const x = el('button', { type: 'button', className: 'tile', ariaPressed: String(c === top), onclick: pick(c) }, icon(c), el('span', { textContent: c })); return x; });
-  if (subs.length) tiles.splice(Math.min(tiles.length, (Math.floor(at / 3) + 1) * 3), 0, el('div', { className: 'subpick', role: 'group', ariaLabel: `${top}の小カテゴリ` }, ...subs.map((x) => { const c = `${top}/${x}`; return el('button', { type: 'button', textContent: x, ariaPressed: String(c === qCat), onclick: pick(c === qCat ? top : c) }); })));
-  $('quickCats').replaceChildren(...tiles); drawDate();
+  $('qCatIcon').replaceChildren(icon(qCat.split('/')[0])); $('qCatText').textContent = qCat.replace('/', ' › '); drawDate();
 }
+// 分類を選ぶ画面。top がなければ大カテゴリ、あればその小カテゴリを並べる
+function drawCats(top) {
+  const out = qKind === 'out', [b, s] = qCat.split('/'), pick = (c) => () => { qCat = c; $('catDlg').close(); drawQuick(); };
+  const tile = (name, text, on, onclick) => el('button', { type: 'button', className: 'tile', ariaPressed: String(on), onclick }, icon(name), el('span', { textContent: text }));
+  $('catBack').hidden = !top; $('catTitle').textContent = top || '分類を選ぶ';
+  $('catTiles').replaceChildren(...(top
+    ? [tile(top, '選ばない', b === top && !s, pick(top)), ...D.subs[top].map((x) => tile(top, x, b === top && s === x, pick(`${top}/${x}`)))]
+    : (out ? D.categories.filter((c) => c !== '未分類') : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => drawCats(c) : pick(c)))));
+  $('catDlg').scrollTop = 0; if ($('catDlg').open) $('catTitle').focus();
+}
+$('qCatBtn').onclick = () => { drawCats(); $('catDlg').showModal(); $('catTitle').focus(); };
+$('catBack').onclick = () => drawCats(); $('catClose').onclick = () => $('catDlg').close();
+$('catDlg').onclick = (e) => { if (e.target === $('catDlg')) $('catDlg').close(); }; // 外側を押したら閉じる
 function drawDate() {
   const v = $('date').value; if (!v) { $('dText').textContent = '日付を選んでね'; return; }
   const [y, m, d] = v.split('-').map(Number); $('dText').textContent = `${y}年${m}月${d}日(${'日月火水木金土'[new Date(y, m - 1, d).getDay()]})`;

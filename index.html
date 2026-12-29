@@ -56,7 +56,7 @@
       <div class="qrow"><label for="qName">メモ</label><input id="qName" class="plain" autocomplete="off" placeholder="お店・内容(なくてもいいよ)"></div>
       <div class="qrow"><label for="amount" id="qLabel">支出</label><input id="amount" inputmode="numeric" autocomplete="off" placeholder="0"><span>円</span></div>
       <div class="qrow"><label for="quickSrc" id="qSrcLabel">払い方</label><select id="quickSrc" class="plain"></select></div>
-      <h2>カテゴリー</h2><div id="quickCats" class="tiles"></div>
+      <div class="qrow"><span class="ql" id="qCatLabel">分類</span><button type="button" id="qCatBtn" aria-haspopup="dialog" aria-labelledby="qCatLabel qCatText"><span id="qCatIcon"></span><b id="qCatText"></b><span class="go" aria-hidden="true">›</span></button></div>
       <div class="send"><p id="qMsg" role="status"></p><button class="pri" id="qSend">支出を入力する</button></div></form>
   </div>
 
@@ -81,7 +81,7 @@
     <section><div class="hd"><h2>分類</h2><button id="addCat">追加</button></div><p class="note">押すと、小カテゴリを足したり、いらない分類を消したりできるよ。</p><div id="catset"></div></section>
     <section><h2>バックアップ</h2><p class="note">家計簿はこの端末の中だけにあるよ。なくしたときのために、たまに書き出してね。合言葉がないと開けない形で出るよ。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></section>
     <section class="wide"><h2>覚えたお店</h2><div id="rules"></div></section>
-    <p class="note wide">アプリの版: d163</p>
+    <p class="note wide">アプリの版: 402a</p>
   </div>
 </main>
 <nav class="dock" aria-label="画面">
@@ -91,6 +91,7 @@
   <button data-view="flow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16.5V11M12 16.5V5M17 16.5V8.5"/></svg>収支</button>
   <button data-view="asset"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12l6.2 5.8"/></svg>資産</button>
 </nav>
+<dialog id="catDlg" class="sheet" aria-labelledby="catTitle"><div class="sheethead"><button type="button" id="catBack">‹ 戻る</button><h2 id="catTitle" tabindex="-1"></h2><button type="button" id="catClose">閉じる</button></div><div id="catTiles" class="tiles"></div></dialog>
 <dialog id="dlg" aria-labelledby="dt"><form id="form" novalidate></form></dialog>
 <script src="config.js"></script><script src="app.js"></script>
 </body></html>
