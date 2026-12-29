@@ -1480,20 +1480,20 @@ function bars(box, rows, click) {
     return el(click ? 'button' : 'div', { className: 'bar', title: `${r.name}: ${yen(r.value)}`, onclick: click ? () => click(r.name, r) : null }, el('span', { textContent: r.name }), el('div', {}, i), el('span', { textContent: yen(r.value) }));
   }) : [none('まだ何も入ってないよ。')]));
 }
-const line = (name, sub, value, onclick, cls = '') => el(onclick ? 'button' : 'div', { className: `line ${cls}`, onclick }, el('span', { textContent: name }, ...(sub ? [el('small', { textContent: sub })] : [])), el('b', { textContent: value }));
+// under: 金額の下に小さく出すもの(評価損益)
+const line = (name, sub, value, onclick, cls = '', under = null) => el(onclick ? 'button' : 'div', { className: `line ${cls}`, onclick }, el('span', { textContent: name }, ...(sub ? [el('small', { textContent: sub })] : [])), el('b', { textContent: value }, ...(under ? [under] : [])));
 
 const small = (...a) => a.filter(Boolean).join('・');
 // まだ買っていない積立。残高にはもう入っている
 const plan = (a) => (a.id === 'rakutensec' && D.pending ? `うち${yen(D.pending.amount)}は${md(D.pending.date)}ごろに買う予定` : '');
-const accLine = (a) => line(a.name, a.balance === null ? '' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計' : '投信は今の値段で計算', plan(a)) : a.type === 'invest' ? `${a.gain === null || D.accounts.filter((x) => x.type === 'invest' && x.gain !== null).length < 2 ? '' : `プラスマイナス ${signed(a.gain)}・`}${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}${plan(a) && `・${plan(a)}`}` : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go');
+// 損益。払った額にたいする%も出す
+const gainText = (g, cost) => `${signed(g)}${cost > 0 ? `(${g > 0 ? '+' : g < 0 ? '−' : ''}${Math.abs(g / cost * 100).toFixed(2)}%)` : ''}`;
+const gainTag = (g, cost = 0) => (g === null ? null : el('small', { className: g > 0 ? 'up' : g < 0 ? 'down' : '', textContent: gainText(g, cost) }));
+const manyInvest = () => D.accounts.filter((x) => x.type === 'invest' && x.gain !== null).length > 1;
+const accLine = (a) => line(a.name, a.balance === null ? '' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計' : '投信は今の値段で計算', plan(a)) : a.type === 'invest' ? `${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}${plan(a) && `・${plan(a)}`}` : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go', a.type === 'invest' && a.balance !== null ? gainTag(a.gain, manyInvest() ? 0 : D.invest?.cost) : null);
 
-// 証券のプラスマイナスの合計。押さなくてもホームで見える
-function investLine() {
-  const v = D.invest; if (!v) return [];
-  const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto && a.balance !== null), date = D.fundDate && `${md(D.fundDate)}の値段`;
-  const sub = v.gain !== null ? small(auto && `買った${v.count}回分`, date, v.some && 'わかる口座だけ') : auto ? (D.pending ? `${md(D.pending.date)}ごろに買って、値段が出たら計算するよ` : '投信の値段が取れたら出るよ') : '口座を押して入れると出るよ';
-  return [line('証券のプラスマイナス', sub, v.gain === null ? 'まだ' : gainText(v.gain, v.cost), () => open({ acc: D.accounts.find((a) => a.type === 'invest' && a.balance !== null).id }), `go${v.gain > 0 ? ' plus' : v.gain < 0 ? ' minus' : ''}`)];
-}
+// 証券の口座が2つ以上あるときだけ、評価損益の合計も出す
+const investLine = () => (manyInvest() ? [line('証券の評価損益の合計', '', '', null, '', gainTag(D.invest.gain, D.invest.cost))] : []);
 function draw() {
   const { food, settings: st, today } = D, now = month === today.slice(0, 7), over = food.remaining < 0;
   $('month').textContent = `${month.slice(0, 4)}年${Number(month.slice(5))}月`;
@@ -1574,8 +1574,6 @@ function extraRow(a, t) {
   const [text, label, on] = { before: ['残高に入れてない', plus ? '残高に足す' : '残高から引く', true], on: [plus ? '残高に足したよ' : '残高から引いたよ', '戻す', false], done: ['入れ直した残高に入ってるよ', '', false] }[t.extra];
   return el('p', { className: 'extra' }, el('span', { textContent: text }), ...(label ? [el('button', { type: 'button', textContent: label, ariaLabel: `${md(t.day)} ${yen(Math.abs(t.delta))} ${label}`, onclick: () => set(on) })] : []));
 }
-// 損益。払った額にたいする%も出す
-const gainText = (g, cost) => `${signed(g)}${cost > 0 ? `(${g > 0 ? '+' : g < 0 ? '−' : ''}${Math.abs(g / cost * 100).toFixed(2)}%)` : ''}`;
 const LIKE = '値段は、同じ指数の投信の値動きから計算してるよ';
 // カード積立で買う日。1日・8日・12日は、楽天証券の「履歴」の約定日と見くらべて選べるように書く
 const DAYS = [['1', '1日(約定は2日ごろ)'], ['8', '8日(約定は9日ごろ)'], ['12', '12日(約定は13日ごろ)']];
@@ -1591,14 +1589,14 @@ function fundRows() {
   if (pick.length > 1 && !own.length) return [...pick, none('まだ約定した分はないか、値段を取ってるところだよ。'), el('h2', { textContent: '入出金' })];
   if (!own.length) return [write, none('「取込・設定」で楽天証券の「投資信託の取引履歴」のCSV(期間は「すべて」)を入れると、買った1件ずつの約定日と損益が出るよ。'), el('h2', { textContent: '入出金' })];
   const cost = done.reduce((n, f) => n + f.cost, 0), g = done.reduce((n, f) => n + f.gain, 0);
-  return [...pick, ...own.map((f) => line(f.name, small(`払った額 ${yen(f.cost)}`, f.gain !== null && `今 ${yen(f.value)}`, `${f.lots.length}回`), f.gain === null ? '—' : gainText(f.gain, f.cost), () => open({ acc: 'rakutensec', fund: f.id }), `go${f.gain > 0 ? ' plus' : f.gain < 0 ? ' minus' : ''}`)),
-    ...(done.length > 1 ? [line('投信の損益の合計', `払った額 ${yen(cost)}`, gainText(g, cost), null, 'sum')] : []), el('h2', { textContent: '入出金' })];
+  return [...pick, ...own.map((f) => line(f.name, small(`払った額 ${yen(f.cost)}`, `${f.lots.length}回`), f.nav ? yen(f.value) : '—', () => open({ acc: 'rakutensec', fund: f.id }), 'go', gainTag(f.gain, f.cost))),
+    ...(done.length > 1 ? [line('投信の合計', `払った額 ${yen(cost)}`, yen(cost + g), null, 'sum', gainTag(g, cost))] : []), el('h2', { textContent: '入出金' })];
 }
 function drawFund(put) {
   const f = D.funds.find((x) => x.id === page.fund); if (!f) return put('投信', '', 'この投信はもうないよ。', '', []);
-  put(f.name, f.gain === null ? '損益はまだ' : gainText(f.gain, f.cost), small(f.nav ? `今 ${yen(f.value)}` : '値段を自動で取れない投信だよ', `払った額 ${yen(f.cost)}`, f.nav && `${md(f.date)}の値段 ${yen(f.nav)}(1万口)`, f.like && LIKE), '買った記録(約定日ごと)', [
+  put(f.name, f.nav ? yen(f.value) : '値段はまだ', small(f.gain !== null ? `評価損益 ${gainText(f.gain, f.cost)}` : !f.nav && '値段を自動で取れない投信だよ', `払った額 ${yen(f.cost)}`, f.nav && `${md(f.date)}の値段 ${yen(f.nav)}(1万口)`, f.like && LIKE), '買った記録(約定日ごと)', [
     ...(f.fit ? [] : [none('持ってる口数と、買った記録の合計が合ってないよ。取引履歴のCSV(期間は「すべて」)を入れ直してね。')]),
-    ...f.lots.map((x) => line(`${x.date.replaceAll('-', '/')} 約定${f.guess || x.spot || x.paid ? '(予測)' : ''}`, small(x.paid && `${md(x.paid)}にカード払い`, x.bought && `${md(x.bought)}に買った`, `買った値段 ${yen(x.nav)}`, `${x.units.toLocaleString('ja-JP')}口`, `払った額 ${yen(x.yen)}`), x.gain === null ? '—' : gainText(x.gain, x.yen), x.spot ? () => spotForm(D.spots.find((s) => s.id === x.spot)) : null, `${x.spot ? 'go' : ''}${x.gain > 0 ? ' plus' : x.gain < 0 ? ' minus' : ''}`))]);
+    ...f.lots.map((x) => line(`${x.date.replaceAll('-', '/')} 約定${f.guess || x.spot || x.paid ? '(予測)' : ''}`, small(x.paid && `${md(x.paid)}にカード払い`, x.bought && `${md(x.bought)}に買った`, `買った値段 ${yen(x.nav)}`, `${x.units.toLocaleString('ja-JP')}口`, `払った額 ${yen(x.yen)}`), x.value === null ? '—' : yen(x.value), x.spot ? () => spotForm(D.spots.find((s) => s.id === x.spot)) : null, x.spot ? 'go' : '', gainTag(x.gain, x.yen)))]);
 }
 function drawAcc(put) {
   const a = D.accounts.find((x) => x.id === page.acc), rows = []; let mo = '';
@@ -1613,7 +1611,7 @@ function drawAcc(put) {
   }
   if (!rows.length) rows.push(none(`入出金はまだないよ。${['rakuten', 'yucho', 'paypay'].includes(a.id) ? '「取込・設定」でCSVを入れると出るよ。' : ''}`));
   if (more.count > more.items.length) rows.push(el('button', { type: 'button', textContent: `もっと見る(あと${more.count - more.items.length}件)`, onclick: () => { accLimit += 100; load(true); } }));
-  put(a.name, a.balance === null ? '残高はまだ' : yen(a.balance), a.balance === null ? '' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計だよ' : `プラスマイナス ${signed(a.gain)}`, plan(a)) : a.type === 'invest' ? small(plan(a), a.gain !== null && `プラスマイナス ${signed(a.gain)}`, a.id === 'rakutensec' && '投信の値段が動いた分は、下の入出金には出ないよ') : `${md(a.date)}の残高から計算`, a.id === 'rakutensec' ? '投信の損益' : '入出金', a.id === 'rakutensec' ? [...fundRows(), ...rows] : rows);
+  put(a.name, a.balance === null ? '残高はまだ' : yen(a.balance), a.balance === null ? '' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計だよ' : `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, plan(a)) : a.type === 'invest' ? small(plan(a), a.gain !== null && `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, a.id === 'rakutensec' && '投信の値段が動いた分は、下の入出金には出ないよ') : `${md(a.date)}の残高から計算`, a.id === 'rakutensec' ? '投信の損益' : '入出金', a.id === 'rakutensec' ? [...fundRows(), ...rows] : rows);
 }
 const CANCELS = { refund: 'キャンセル・返金', part: '一部キャンセルずみ', all: 'キャンセルずみ' };
 function drawList({ count, items }) {
