@@ -65,6 +65,25 @@ function shopKey(name) {
 // 上から順に調べて、最初に当たったもの
 const WORDS = [
   // 短い言葉に先に当たってしまうお店(イオンモバイルが「イオン」になるなど)は、上のほうで先に決める
+  ['音楽/音楽制作', 'クリプトンフユ クリプトン・フューチャー クリプトンフューチャー sonicwire tunecore チューンコア distrokid landr.com bandlab ilok xferrecords slatedigital sonarworks dreamtonics synthesizerv vocaloid minimalaudio babyaudio kilohearts cableguys valhalla focusrite shure audio-technica オーディオテクニカ スタジオノア studionoah ノアスタジオ サウンドスタジオ スタジオペンタ リハーサルスタジオ 音楽スタジオ sunoinc suno.com udio.com'],
+  ['趣味・娯楽/映画・音楽・ゲーム', 'linemusic applemusic amazonmusic kkbox appleサービス appleservices discord roblox tver skeb fantia タイトー movix ムービックス バルト9 チネチッタ 歌広場 peatix パスマーケット teket segaエンタ'],
+  ['趣味・娯楽/本', '楽天kobo rakutenkobo'],
+  ['教養・教育', 'wacom ワコム clipstudio セルシス celsys アイビスペイント ibispaint deepl 1password bitwarden grok xai'],
+  ['通信費/インターネット', 'nordvpn expressvpn'],
+  ['交通費/電車', '都営地下鉄 りんかい線'],
+  ['交通費/その他', 'hellocycling コインロッカー'],
+  ['日用品', 'minne creema suzuri iherb'],
+  ['日用品/消耗品', 'chargespot チャージスポット inforich threeppy loft'],
+  ['食費/食料品', 'nosh.jp ナッシュ basefood hellofresh ヨシケイ アコレ トライアル okストア ビッグ・エー フーディアム ヤマザキデイリーストア ピエールエルメ ゴディバ godiva リンツ lindt ビアードパパ ルピシア lupicia ネスプレッソ nespresso ネスレ'],
+  ['食費/カフェ', 'pronto 椿屋 アフタヌーンティー 31アイスクリーム baskinrobbins'],
+  ['食費/外食', 'から好し ねぎし 魚べい とんでん 華屋与兵衛 藍屋 ミライザカ 土間土間 笑笑 山内農場 庄や つぼ八 すた丼 東京チカラめし ドムドム クリスプサラダワークス キリンシティ foodpanda'],
+  ['健康・医療/ジム・フィットネス', 'myprotein マイプロテイン'],
+  ['衣服・美容/化粧品', 'ドクターシーラボ dhc ファンケル fancl オルビス orbis 資生堂 shiseido sk-ii'],
+  ['衣服・美容/美容院・理髪', 'ホットペッパービューティー minimo 楽天ビューティ'],
+  ['衣服・美容/洋服', 'セカンドストリート 2ndstreet トレジャーファクトリー トレファク'],
+  ['特別な支出/家具・家電', 'じゃんぱら イオシス パソコン工房 ドスパラ tsukumo ツクモ マウスコンピューター デルテクノロジーズ dell.com lenovo サンワサプライ ankerjapan アンカージャパン ハードオフ hardoff オフハウス'],
+  ['通信費/切手・はがき', 'ニツポンユウビン 日本ユウビン'],
+  ['通信費/宅配便', 'ゆうパック'],
   ['自動車/自動車税', '自動車税'],
   ['自動車/自動車保険', '自動車保険 ソニー損保 イーデザイン損保 アクサダイレクト チューリッヒ保険 三井ダイレクト'],
   ['自動車/自動車ローン', '自動車ローン オートローン'],
@@ -1889,6 +1908,7 @@ function draw() {
   $('shopBox').hidden = view !== 'flow' || !D.unknown.length;
   $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('button', { type: 'button', className: 'choose', ariaLabel: `${s.name}の分類を選ぶ`, ariaHasPopup: 'dialog', textContent: '選んでね ›', onclick: () => openCats({ title: s.name, move: s.from && { id: s.bank, src: s.from }, done: (category) => act('/api/category', { id: s.id, category }) }) });
     return el('div', { className: 'line' }, el('button', { type: 'button', className: 'peek', ariaLabel: `${s.name}の履歴を見る`, onclick: () => open({ shop: s.name }) }, el('span', { textContent: s.name }), el('small', { textContent: `${s.count}件・${yen(s.total)} ›` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
+  $('copyShops').hidden = !copyNames().length;
   $('sameBox').hidden = view !== 'flow' || !D.same.length;
   $('same').replaceChildren(...D.same.map((t) => el('li', {},
     el('span', { textContent: `${yen(t.amount)}: ${md(t.date)} ${t.merchant || '(名前なし)'} と ${md(t.maybeSame.date)} ${t.maybeSame.merchant || '(名前なし)'}` }),
@@ -2260,6 +2280,12 @@ function drawCats(top) {
     : (out ? D.categories.filter((c) => c !== '未分類' && canPick(c, ask.value)) : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => slideCats(c) : pick(c)))), ...(!top && move ? [tile(MOVES, '振替', false, () => slideCats('@move'))] : []));
   $('catDlg').scrollTop = 0; if ($('catDlg').open) $('catTitle').focus();
 }
+// 調べてもらう用。金額・日付と、振込の相手の名前は入れない
+const copyNames = () => D.unknown.map((s) => s.name).filter((n) => !/振込|送金|フリコミ|ソウキン|振替/.test(n.normalize('NFKC')));
+$('copyShops').onclick = async () => {
+  const b = $('copyShops'), l = copyNames(); let ok = true; try { await navigator.clipboard.writeText(l.join('\n')); } catch { ok = false; }
+  b.textContent = ok ? `${l.length}件コピーしたよ` : 'コピーできなかったよ'; setTimeout(() => { b.textContent = 'お店の名前だけコピー'; }, 2500);
+};
 $('qCatBtn').onclick = () => openCats({ value: qCat, income: qKind === 'in', done: (c) => { qCat = c; drawQuick(); } });
 $('catBack').onclick = () => slideCats(); $('catClose').onclick = closeCats; $('catDlg').oncancel = (e) => { e.preventDefault(); closeCats(); };
 $('catDlg').onclick = (e) => { if (e.target === $('catDlg')) closeCats(); }; // 外側を押したら閉じる
