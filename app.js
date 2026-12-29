@@ -1583,6 +1583,40 @@ window.kakeibo = {
 require('./main');
 })();
 (() => {
+const { icon } = (() => { const module = {};
+// 分類のアイコン(24×24の線画)と色。名前がないものはハート
+const I = {
+  食費: ['#e8842b', 'M7 3v18M4.5 3v4.5a2.5 2.5 0 0 0 5 0V3M17 21V3c-2 1.5-3 4-3 8h3'],
+  日用品: ['#3fa34d', 'M10 3h4v3h-4zM9 6h6l2 4v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9zM7 14.500c1.700-1.500 3.300 1.500 5 0s3.300-1.500 5 0'],
+  交通費: ['#a5673f', 'M7 3h10a2 2 0 0 1 2 2v10a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2zM5 11h14M9 14.500h.01M15 14.500h.01M8 18l-2 3M16 18l2 3'],
+  '健康・医療': ['#dc4437', 'M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M4 7h16v13H4zM12 10.500v6M9 13.500h6'],
+  '現金・カード': ['#5b8c2a', 'M18 9V6H6a2 2 0 0 0 0 4M4 8v9a2 2 0 0 0 2 2h14V10H6M16 14.500h.01'],
+  音楽: ['#dc4437', 'M9 18V5l11-2v13M9 18a3 2.500 0 1 1-6 0 3 2.500 0 0 1 6 0zM20 16a3 2.500 0 1 1-6 0 3 2.500 0 0 1 6 0z'],
+  '趣味・娯楽': ['#8a56d8', 'M7 7.500h10a5 5 0 0 1 4.700 6.700c-1 3.300-3.700 3.300-4.900.800L16 13.500H8L7.200 15c-1.200 2.500-3.900 2.500-4.900-.800A5 5 0 0 1 7 7.500zM8 9.500v2.400M6.800 10.700h2.400M16 10.700h.01'],
+  '衣服・美容': ['#3557c2', 'M8 4 3 7l2 4 2-1v10h10V10l2 1 2-4-5-3c-1 2-7 2-8 0z'],
+  特別な支出: ['#c99a1a', 'M12 3l2.700 5.800 6.300.800-4.600 4.300 1.200 6.300L12 17l-5.600 3.200 1.200-6.300L3 9.600l6.300-.800z'],
+  交際費: ['#1f968c', 'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 20c0-4 3-6 6.500-6s6.500 2 6.500 6zM16 4.500a3.500 3.500 0 0 1 0 6.300M18 14.300c2 .800 3.500 2.700 3.500 5.700'],
+  '水道・光熱費': ['#c99a1a', 'M9.500 18h5M10.500 21h3M12 3a6 6 0 0 0-3.600 10.800c.700.600 1 1.200 1 2.200h5.200c0-1 .300-1.600 1-2.200A6 6 0 0 0 12 3z'],
+  通信費: ['#2c7fd6', 'M8 2.500h8A1.500 1.500 0 0 1 17.500 4v16a1.500 1.500 0 0 1-1.500 1.500H8A1.500 1.500 0 0 1 6.500 20V4A1.500 1.500 0 0 1 8 2.500zM11 18.500h2'],
+  '教養・教育': ['#3557c2', 'M12 6c-2-1.500-5-2-9-1.500V19c4-.500 7 0 9 1.500 2-1.500 5-2 9-1.500V4.500C17 4 14 4.500 12 6zM12 6v14.500'],
+  自動車: ['#2c7fd6', 'M5 11l2-5.500h10l2 5.500M3.500 11h17v6h-17zM6 17v2.500M18 17v2.500M7 14h.01M17 14h.01'],
+  住宅: ['#a5673f', 'M3.500 11.500 12 4l8.500 7.500M6 9.800V20h12V9.800M10 20v-5.500h4V20'],
+  '税・社会保障': ['#6b7580', 'M6 3h9l4 4v14H6zM14.500 3v4.500H19M9 12h6M9 16h6'],
+  保険: ['#e0559a', 'M12 3l7.500 3v5.500c0 4.500-3 8-7.500 9.500-4.500-1.500-7.500-5-7.500-9.500V6zM9 12l2 2 4-4'],
+  投資: ['#3fa34d', 'M3 17l6-6 4 4 8-9M15.500 6H21v5.500'],
+  その他: ['#6b7580', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12h.01M12 12h.01M16 12h.01'],
+  '給与・報酬': ['#3fa34d', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 7.500l3 4.500 3-4.500M12 12v5M9.500 12.500h5M9.500 15h5'],
+  ポイント: ['#c99a1a', 'M12 3l2.700 5.800 6.300.800-4.600 4.300 1.200 6.300L12 17l-5.600 3.200 1.200-6.300L3 9.600l6.300-.800z'],
+};
+I.その他の収入 = I.その他;
+const HEART = ['#e0559a', 'M12 20.500S3.500 15.500 3.500 9.300A4.500 4.500 0 0 1 12 7.300a4.500 4.500 0 0 1 8.500 2c0 6.200-8.500 11.200-8.500 11.200z'];
+function icon(name) {
+  const [color, d] = Object.hasOwn(I, name) ? I[name] : HEART, ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('stroke', color); p.setAttribute('d', d); svg.append(p);
+  return svg;
+}
+module.exports = { icon };
+return module.exports; })();
 const $ = (id) => document.getElementById(id);
 const yen = (n) => `${n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('ja-JP')}円`;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -1662,7 +1696,7 @@ function draw() {
   $('unsorted').textContent = D.unsorted > 0 ? `まだ分けてない分が${yen(D.unsorted)}あるよ。全部食費だったら残りは${yen(food.remaining - D.unsorted)}。` : '';
   document.body.classList.toggle('sub', !['home', 'flow'].includes(view)); document.body.classList.toggle('flow', view === 'flow'); if (view === 'page') drawPage();
   const tab = view === 'page' ? page.from || 'home' : view;
-  $('vTitle').textContent = { svc: '口座・サービス', home: 'ホーム', flow: '収支', asset: '資産', set: '設定' }[tab]; $('mail').hidden = !['home', 'svc'].includes(view);
+  $('vTitle').textContent = { svc: '口座・サービス', home: 'ホーム', flow: '収支', asset: '資産', set: '設定' }[tab]; drawMail();
   for (const v of ['svc', 'home', 'flow', 'asset', 'set', 'page']) $(`v-${v}`).hidden = v !== view;
   document.querySelectorAll('[data-view]').forEach((b) => (b.dataset.view === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
 
@@ -1681,7 +1715,7 @@ function draw() {
     return [head(name, has.length > 1 ? has.reduce((n, a) => n + a.balance, 0) : undefined), ...l.map((a) => accLine(a)), ...(type === 'invest' ? investLine() : [])];
   }), head('クレジットカード使用分', D.cards.length > 1 ? -D.cards.reduce((n, c) => n + c.total, 0) || 0 : undefined), ...cardLines());
 
-  keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.filter((a) => a.type !== 'invest').map((a) => [a.id, a.name])]));
+  drawQuick();
   keep($('fc'), [...options([['', 'すべて']]), ...catOptions(), ...options([['@in', '収入'], ['@move', '振替']])]);
   $('shopBox').hidden = view !== 'home' || !D.unknown.length;
   $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('select', { ariaLabel: `${s.name}の分類` }, ...options([['', '選んでね']]), ...catOptions('', '未分類'));
@@ -1897,13 +1931,37 @@ function subForm(c, s) {
 // ---- 操作 ----
 async function go(v) { view = v; $('fc').value = ''; await load(true); scrollTo(0, 0); }
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { $('q').value = ''; go(b.dataset.view); }; });
-async function quick(category) {
-  const amount = toInt($('amount').value);
-  if (!amount) { fail(new Error('先に金額を入れてね')); $('amount').focus(); return; }
-  if (await act('/api/add', { kind: 'out', amount, category, src: $('quickSrc').value, date: $('date').value })) { $('amount').value = ''; $('quickSrc').value = ''; $('date').value = D.today; $('amount').focus(); }
+// ホームの入力。大カテゴリを押すと、その段の下に小カテゴリが出る
+let qKind = 'out', qCat = '食費', qTimer = 0;
+const qSay = (t, bad) => { clearTimeout(qTimer); $('qMsg').textContent = t; $('qMsg').className = bad ? 'bad' : ''; if (t) qTimer = setTimeout(() => { $('qMsg').textContent = ''; }, bad ? 6000 : 3000); };
+function drawQuick() {
+  const out = qKind === 'out', list = out ? D.categories.filter((c) => c !== '未分類') : D.income, [b, s] = qCat.split('/');
+  if (!list.includes(b)) qCat = list[0]; else if (s && !D.subs[b].includes(s)) qCat = b;
+  const top = qCat.split('/')[0], subs = out ? D.subs[top] : [], at = list.indexOf(top), pick = (c) => () => { qCat = c; drawQuick(); };
+  document.querySelectorAll('#qKind button').forEach((x) => { x.ariaPressed = String(x.dataset.kind === qKind); });
+  $('qLabel').textContent = out ? '支出' : '収入'; $('qSrcLabel').textContent = out ? '払い方' : '入り先'; $('qSend').textContent = out ? '支出を入力する' : '収入を入力する';
+  keep($('quickSrc'), options([['', out ? 'カード・PayPay' : '選ばない'], ...D.accounts.filter((a) => a.type !== 'invest' && (out || a.type !== 'card')).map((a) => [a.id, a.name])]));
+  const tiles = list.map((c) => { const x = el('button', { type: 'button', className: 'tile', ariaPressed: String(c === top), onclick: pick(c) }, icon(c), el('span', { textContent: c })); return x; });
+  if (subs.length) tiles.splice(Math.min(tiles.length, (Math.floor(at / 3) + 1) * 3), 0, el('div', { className: 'subpick', role: 'group', ariaLabel: `${top}の小カテゴリ` }, ...subs.map((x) => { const c = `${top}/${x}`; return el('button', { type: 'button', textContent: x, ariaPressed: String(c === qCat), onclick: pick(c === qCat ? top : c) }); })));
+  $('quickCats').replaceChildren(...tiles); drawDate();
 }
-for (const c of ['食費', '食費/外食', '日用品', 'その他']) $('quickCats').append(el('button', { type: 'button', textContent: c.split('/').pop(), onclick: () => { const b = c.split('/'); quick(b[1] && !D.subs[b[0]].includes(b[1]) ? b[0] : D.categories.includes(b[0]) ? c : '未分類'); } }));
-$('quick').onsubmit = (e) => { e.preventDefault(); quick('食費'); }; // Enterは食費
+function drawDate() {
+  const v = $('date').value; if (!v) { $('dText').textContent = '日付を選んでね'; return; }
+  const [y, m, d] = v.split('-').map(Number); $('dText').textContent = `${y}年${m}月${d}日(${'日月火水木金土'[new Date(y, m - 1, d).getDay()]})`;
+}
+const stepDay = (n) => { const [y, m, d] = ($('date').value || D.today).split('-').map(Number); $('date').value = new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); drawDate(); };
+$('dPrev').onclick = () => stepDay(-1); $('dNext').onclick = () => stepDay(1); $('date').onchange = $('date').oninput = drawDate;
+document.querySelectorAll('#qKind button').forEach((x) => { x.onclick = () => { qKind = x.dataset.kind; drawQuick(); }; });
+$('quick').onsubmit = async (e) => {
+  e.preventDefault(); const amount = toInt($('amount').value), out = qKind === 'out', acc = $('quickSrc').value;
+  if (!amount) { qSay('先に金額を入れてね', true); $('amount').focus(); return; }
+  $('qSend').disabled = true;
+  try {
+    const ok = await act('/api/add', { kind: qKind, amount, merchant: $('qName').value, category: qCat, src: out ? acc : '', dst: out ? '' : acc, date: $('date').value });
+    if (!ok) { qSay($('error').textContent, true); return; }
+    qSay(`${qCat.split('/').pop()} ${yen(amount)}を入れたよ`); $('amount').value = $('qName').value = ''; $('quickSrc').value = ''; $('date').value = D.today; drawDate(); document.activeElement?.blur();
+  } finally { $('qSend').disabled = false; }
+};
 $('settings').onsubmit = async (e) => {
   e.preventDefault(); document.activeElement?.blur();
   const ok = await act('/api/settings', { foodBudget: num($('budget')), includeEatingOut: $('eatOut').checked });
@@ -1939,6 +1997,7 @@ async function sync() {
   if (D) drawMail();
 }
 function drawMail() {
+  $('mail').hidden = !(view === 'svc' || (view === 'home' && !D.mail.connected)); // つながっていれば、ホームでは場所を取らない
   $('mailText').textContent = D.mail.status || 'まだ確認してないよ';
   $('link').hidden = D.mail.connected; $('syncNow').hidden = !D.mail.connected;
 }
