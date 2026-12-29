@@ -2,7 +2,7 @@
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <title>わたしの家計簿</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://gmail.googleapis.com https://developer.am.mufg.jp; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#479be6"><meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#f2f5f8" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0f1419" media="(prefers-color-scheme:dark)"><meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="家計簿">
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css"></head>
 <body class="locked">
@@ -11,13 +11,12 @@
   <p id="gateErr" class="bad" role="alert"></p><button id="gateGo" class="pri">開く</button>
   <a class="note" href="privacy.html">プライバシーポリシー</a>
   <button type="button" id="restore" class="quiet">バックアップから戻す</button><button type="button" id="erase" class="quiet">合言葉を忘れたから最初からやり直す</button><input id="backupFile" type="file" accept=".json" hidden></form>
+<div class="tabs"><div class="in"><h1 id="vTitle"></h1><nav class="mon" aria-label="月"><button id="prev" aria-label="前の月">‹</button><strong id="month"></strong><button id="next" aria-label="次の月">›</button></nav><button id="addTx" class="quiet">くわしく入力</button></div></div>
 <header><div class="in">
-  <div class="bar1"><h1>わたしの家計簿</h1><nav class="mon" aria-label="月"><button id="prev" aria-label="前の月">‹</button><strong id="month"></strong><button id="next" aria-label="次の月">›</button></nav></div>
   <p id="heroLabel"></p><p id="remaining" class="big"></p>
   <div class="meter" id="meter" role="img"><i id="meterFill"></i></div>
-  <p id="heroSub"></p><p id="unsorted"></p>
+  <p id="heroSub"><span id="heroUsed"></span><span id="heroDay"></span></p>
 </div></header>
-<div class="tabs"><div class="in"><strong id="vTitle"></strong><button id="addTx" class="pri">＋ くわしく入力</button></div></div>
 <main class="in">
   <section class="practice" aria-label="練習モード">
     <p><b>練習モード</b> うそのデータだけで試す画面だよ。本物はまだ入れないでね。</p>
@@ -29,9 +28,9 @@
   </section>
   <div class="mail" id="mail"><span id="mailText" role="status"></span><button id="syncNow">今すぐ確認</button><button id="link" class="pri" hidden>Gmailにつなぐ</button></div>
   <p id="error" role="alert" hidden></p>
-  <section id="sameBox" hidden><h2>これ同じ？</h2><ul id="same"></ul></section>
+  <section id="sameBox" class="fold todo" hidden><details><summary><h2>これ同じ？</h2><span id="sameN" class="badge"></span></summary><ul id="same"></ul></details></section>
 
-  <section id="shopBox" hidden><h2>どの分類のお店？</h2><p class="note">お店を押すと、今までの履歴が見られるよ。</p><div id="shops"></div><button type="button" id="copyShops">お店の名前だけコピー</button></section>
+  <section id="shopBox" class="fold todo" hidden><details><summary><h2>どの分類のお店？</h2><span id="shopN" class="badge"></span></summary><div id="shops"></div><button type="button" id="copyShops" class="quiet">お店の名前だけコピー</button></details></section>
 
 
   <div id="v-page" hidden><section><button id="back" class="quiet">‹ 戻る</button>
@@ -40,13 +39,15 @@
 
 
   <div id="v-svc" class="grid" hidden>
-    <section><div class="hd"><h2>口座・カード</h2><button id="addAcc">口座を追加</button></div><div id="accs"></div></section>
-    <section><h2>CSVを読み込む</h2><p class="note">楽天カード、PayPay、楽天銀行、ゆうちょ銀行、楽天証券を自動で見分けるよ。楽天証券は、投資信託の「取引履歴」(期間は「すべて」)か、「保有商品一覧」の「すべて」のCSVだよ。PayPayはメールじゃなくて、このCSVで入れてね。</p>
-      <input id="file" type="file" accept=".csv" multiple hidden><div class="row"><button id="pick" class="pri">CSVを選ぶ</button><span class="note">まとめて選べるよ</span></div><div id="uploaded" role="status"></div><h3>読み込みの記録</h3><ul id="log"></ul></section>
-    <section><div class="hd"><h2>楽天証券の投信</h2><button id="addFund">追加</button></div><p class="note">カード積立の分は、何も入れなくても、払った日から約定日を予測して計算するよ(投信は「資産」の楽天証券で選べる)。ほかの投信も入れておくと、開いた時に新しい値段を取って、残高とプラスマイナスを計算し直すよ。自動で取れるのは三菱UFJアセットマネジメントの投信(eMAXIS Slimなど)だよ。楽天・プラスのS&P500とオールカントリーは、取引履歴のCSVを入れると計算できるよ。</p>
-      <label class="small">カード積立で買う日 <select id="buyDay"></select></label>
-      <p id="planless" class="bad" hidden>どの投信の積立かわからない分があるよ。投信を押して、毎月の積立額を入れてね。</p><div id="funds"></div></section>
-    <section><div class="hd"><h2>毎月の支払い</h2><button id="addRec">追加</button></div><p class="note">家賃やサブスクを入れておくと、支払日に勝手に記録するよ。</p><div id="recs"></div></section>
+    <section class="s-acc"><div class="hd"><h2>口座・カード</h2><button id="addAcc">口座を追加</button></div><div id="accs"></div></section>
+    <section class="s-csv"><div class="hd"><h2>CSVを読み込む</h2><button id="pick" class="pri">CSVを選ぶ</button></div><input id="file" type="file" accept=".csv" multiple hidden><div id="uploaded" role="status"></div>
+      <details class="help"><summary>読み込めるCSV</summary><p class="note">楽天カード、PayPay、楽天銀行、ゆうちょ銀行、楽天証券。まとめて選べて、自動で見分けるよ。楽天証券は、投資信託の「取引履歴」(期間は「すべて」)か、「保有商品一覧」の「すべて」だよ。</p></details>
+      <details class="help"><summary>読み込みの記録</summary><ul id="log"></ul></details></section>
+    <section class="fold"><details id="fundFold"><summary><h2>楽天証券の投信</h2></summary>
+      <p id="planless" class="bad" hidden>どの投信の積立かわからない分があるよ。投信を押して、毎月の積立額を入れてね。</p><div id="funds"></div>
+      <label class="small">カード積立で買う日 <select id="buyDay"></select></label><button id="addFund">投信を追加</button>
+      <details class="help"><summary>自動で計算できる投信</summary><p class="note">カード積立の分は、払った日から約定日を予測して計算するよ(投信は「資産」の楽天証券で選べる)。値段を自動で取れるのは三菱UFJアセットマネジメントの投信(eMAXIS Slimなど)。楽天・プラスのS&P500とオールカントリーは、取引履歴のCSVを入れると計算できるよ。</p></details></details></section>
+    <section class="fold"><details><summary><h2>毎月の支払い</h2><span id="recN" class="note"></span></summary><p class="note">家賃やサブスクを、支払日に自動で記録するよ。</p><div id="recs"></div><button id="addRec">支払いを追加</button></details></section>
   </div>
 
   <div id="v-home" class="grid">
@@ -63,29 +64,30 @@
   </div>
 
   <div id="v-flow" class="grid" hidden>
-    <section><h2>この月</h2><dl id="trio"></dl></section>
-    <section><h2>分類ごと</h2><div id="cats"></div></section>
-    <section><h2>6か月の支出</h2><p class="note">月を押すと、何に使ったか見れるよ。</p><div id="months"></div></section>
-    <section class="wide" id="v-list"><h2>記録</h2>
-    <div class="row"><input id="q" type="search" placeholder="お店・メモで探す" aria-label="お店・メモで探す"><select id="fc" aria-label="分類でしぼる"></select><span id="count" class="note"></span></div>
-    <div class="scroll"><table><thead><tr><th>日付</th><th>内容</th><th>分類</th><th class="num">金額</th><th>口座</th><th>状態</th><th></th></tr></thead><tbody id="items"></tbody></table></div>
+    <section class="wide"><dl id="trio"></dl><p id="diff" class="note"></p></section>
+    <div class="pill wide" id="flowTabs" role="group" aria-label="見るもの"><button type="button" data-flow="list">記録</button><button type="button" data-flow="cat">分類</button><button type="button" data-flow="month">月ごと</button></div>
+    <section class="wide" id="f-cat" hidden><div id="cats"></div></section>
+    <section class="wide" id="f-month" hidden><div id="months"></div></section>
+    <section class="wide" id="f-list">
+    <div class="find"><input id="q" type="search" placeholder="お店・メモで探す" aria-label="お店・メモで探す"><select id="fc" aria-label="分類でしぼる"></select></div><p id="count" class="note"></p>
+    <div id="items"></div>
     <p id="empty" class="note">当てはまる記録はないよ。</p></section>
   </div>
 
   <div id="v-asset" class="grid" hidden>
-    <section class="wide"><h2>全体の資産</h2><p id="assetTotal"></p><p id="assetSub" class="note"></p></section>
-    <section class="wide" id="lentBox" hidden><h2>返してもらうお金</h2><p class="note">割り勘などで立て替えた分だよ。返ってきたら押してね。</p><div id="lents"></div></section>
+    <section class="wide"><h2>全体の資産</h2><p id="assetTotal"></p><details class="help" id="assetHelp"><summary>計算のしかた</summary><p id="assetSub" class="note"></p></details></section>
+    <section class="wide" id="lentBox" hidden><h2>返してもらうお金</h2><p class="note">返ってきたら押してね。</p><div id="lents"></div></section>
     <section class="wide"><h2>内訳</h2><div id="assets"></div></section>
   </div>
 
   <div id="v-set" class="grid" hidden>
     <section><h2>予算</h2><form id="settings"><label>食費の予算(1か月) <input id="budget" inputmode="numeric" autocomplete="off"></label>
       <label><input id="eatOut" type="checkbox"> 外食も食費に入れる</label><div class="row"><button class="pri">保存</button><span id="saved" role="status"></span></div></form></section>
-    <section><div class="hd"><h2>支出の分類</h2><button id="addCat">追加</button></div><p class="note">押すと中を直せるよ。長押しで並べかえ、左にスワイプで削除。</p><div id="catset"></div></section>
-    <section><div class="hd"><h2>収入の分類</h2><button id="addIn">追加</button></div><div id="inset"></div></section>
-    <section><h2>バックアップ</h2><p class="note">家計簿はこの端末の中だけにあるよ。なくしたときのために、たまに書き出してね。合言葉がないと開けない形で出るよ。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></section>
-    <section class="wide"><h2>覚えたお店</h2><div id="rules"></div></section>
-    <p class="note wide">アプリの版: 8453</p>
+    <section class="fold"><details><summary><h2>支出の分類</h2></summary><p class="note">長押しで並べかえ、左にスワイプで削除。</p><div id="catset"></div><button id="addCat">分類を追加</button></details></section>
+    <section class="fold"><details><summary><h2>収入の分類</h2></summary><div id="inset"></div><button id="addIn">分類を追加</button></details></section>
+    <section class="fold"><details><summary><h2>バックアップ・鍵</h2></summary><p class="note">家計簿はこの端末の中だけにあるよ。なくしたときのために、たまに書き出してね。合言葉がないと開けない形で出るよ。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></details></section>
+    <section class="fold"><details><summary><h2>覚えたお店</h2></summary><div id="rules"></div></details></section>
+    <p class="note wide">アプリの版: 6343</p>
   </div>
 </main>
 <nav class="dock" aria-label="画面">

@@ -1927,27 +1927,28 @@ function draw() {
   $('heroLabel').textContent = over ? '食費、予算をこえてるよ' : now ? '今月の食費、あと' : 'この月の食費の残り';
   $('remaining').textContent = over ? `${yen(-food.remaining)}オーバー` : yen(food.remaining);
   $('remaining').classList.toggle('over', over);
-  $('heroSub').textContent = `${yen(food.spent)}使った / 予算${yen(st.foodBudget)}${now && !over ? `。残り${food.daysLeft}日だから、1日${yen(food.perDay)}まで` : ''}`;
+  $('heroUsed').textContent = `${yen(food.spent)} / ${yen(st.foodBudget)}`; $('heroDay').textContent = now && !over ? `1日${yen(food.perDay)}まで(残り${food.daysLeft}日)` : '';
   const pct = st.foodBudget ? Math.min(100, Math.max(0, food.spent / st.foodBudget * 100)) : 100;
   $('meterFill').style.width = `${pct}%`; $('meter').setAttribute('aria-label', `予算の${Math.round(pct)}%を使用`);
-  $('unsorted').textContent = D.unsorted > 0 ? `まだ分けてない分が${yen(D.unsorted)}あるよ。全部食費だったら残りは${yen(food.remaining - D.unsorted)}。` : '';
   document.body.classList.toggle('sub', view !== 'flow'); if (view === 'page') drawPage();
   const tab = view === 'page' ? page.from || 'home' : view;
-  $('vTitle').textContent = { svc: '口座・サービス', home: '入力', flow: '収支', asset: '資産', set: '設定' }[tab]; drawMail();
+  $('vTitle').textContent = { svc: '口座・サービス', home: '入力', flow: '収支', asset: '資産', set: '設定' }[tab]; $('addTx').hidden = view !== 'home'; drawFlow(); drawMail();
   for (const v of ['svc', 'home', 'flow', 'asset', 'set', 'page']) $(`v-${v}`).hidden = v !== view;
   document.querySelectorAll('[data-view]').forEach((b) => (b.dataset.view === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
 
   const diff = D.total - D.previous;
   $('trio').replaceChildren(...[['使ったお金', yen(D.total)], ['収入', yen(D.incomeTotal)], ['収支', `${D.net > 0 ? '+' : ''}${yen(D.net)}`],
-    ...(D.previous ? [[now ? '先月の同じ日までとくらべて' : '前の月とくらべて', `${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`]] : [])].flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })]));
+    ].map(([a, b]) => el('div', {}, el('dt', { textContent: a }), el('dd', { textContent: b }))));
+  $('diff').hidden = !D.previous; $('diff').textContent = `${now ? '先月の同じ日まで' : '前の月'}より${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`;
   bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => open({ month, cat: n }));
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
-  const cardLines = () => D.cards.map((c) => line(c.name, c.next ? `まだ引き落とされてない分。${c.late ? '銀行の残高が古いよ、押して見てね' : `次は${md(c.next)}ごろ`}` : 'まだ引き落とされてない分はないよ', yen(-c.total || 0), () => open({ card: c.id }), 'go'));
+  const cardLines = () => D.cards.map((c) => line(c.name, c.next ? (c.late ? '銀行の残高が古いよ、押して見てね' : `次の引き落としは${md(c.next)}ごろ`) : '', yen(-c.total || 0), () => open({ card: c.id }), 'go'));
   const head = (name, sum) => el('p', { className: 'mhead' }, el('b', { textContent: name }), ...(sum === undefined ? [] : [el('span', { textContent: yen(sum) })])), wallets = D.accounts.filter((a) => a.type !== 'card');
-  $('accs').replaceChildren(...wallets.map((a) => accLine(a)), head('クレジットカード'), ...cardLines());
+  $('accs').replaceChildren(...wallets.map((a) => line(a.name, '', a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go')), ...D.cards.map((c) => line(c.name, '', yen(-c.total || 0), () => open({ card: c.id }), 'go')));
   $('assetTotal').textContent = D.assets === null ? '—' : yen(D.assets);
   const lentNote = D.lents.length > 0 && '返してもらうお金は、返ってきたら足されるよ';
   $('assetSub').textContent = D.assets === null ? '下の口座を押して今の残高を入れると、全体の資産が出るよ。' : small('口座の残高 − クレジットカード使用分', wallets.some((a) => a.balance === null) ? '残高を入れた口座だけで計算してるよ' : wallets.some((a) => a.auto && a.type === 'invest') && '楽天証券は記録に入ってる分だけで計算してるよ', lentNote);
+  if (D.assets === null) $('assetHelp').open = true;
   $('lentBox').hidden = !D.lents.length; const owed = D.lents.reduce((n, t) => n + t.owed, 0);
   $('lents').replaceChildren(...(D.lents.length > 1 ? [head('合計', owed)] : []), ...D.lents.map((t) => line(shop(t), small(md(t.date), t.who, t.owed < t.lent && `${yen(t.lent)}のうち`, t.near.some((x) => Math.abs(x.amount - t.owed) <= Math.max(100, Math.round(t.owed / 10))) && 'もう返ってきてるかも'), yen(t.owed), () => backForm(t), 'go')));
   $('assets').replaceChildren(...[['bank', '銀行'], ['invest', '証券'], ['pay', '電子マネー'], ['cash', '現金']].flatMap(([type, name]) => {
@@ -1960,6 +1961,7 @@ function draw() {
   $('shopBox').hidden = view !== 'flow' || !D.unknown.length;
   $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('button', { type: 'button', className: 'choose', ariaLabel: `${s.name}の分類を選ぶ`, ariaHasPopup: 'dialog', textContent: '選んでね ›', onclick: () => openCats({ title: s.name, move: s.from && { id: s.bank, src: s.from }, done: (category) => act('/api/category', { id: s.id, category }) }) });
     return el('div', { className: 'line' }, el('button', { type: 'button', className: 'peek', ariaLabel: `${s.name}の履歴を見る`, onclick: () => open({ shop: s.name }) }, el('span', { textContent: s.name }), el('small', { textContent: `${s.count}件・${yen(s.total)} ›` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
+  $('shopN').textContent = D.unknown.length; $('sameN').textContent = D.same.length;
   $('copyShops').hidden = !copyNames().length;
   $('sameBox').hidden = view !== 'flow' || !D.same.length;
   $('same').replaceChildren(...D.same.map((t) => el('li', {},
@@ -1968,7 +1970,7 @@ function draw() {
 
   if (!$('settings').contains(document.activeElement)) { $('budget').value = st.foodBudget.toLocaleString('ja-JP'); $('eatOut').checked = st.includeEatingOut; }
   $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${catName(r.category)}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('まだないよ。')]));
-  if (document.activeElement !== $('buyDay')) $('buyDay').replaceChildren(...dayOpts()); $('planless').hidden = !D.planless;
+  if (document.activeElement !== $('buyDay')) $('buyDay').replaceChildren(...dayOpts()); $('planless').hidden = !D.planless; if (D.planless && !told) { told = true; $('fundFold').open = true; } $('recN').textContent = D.recs.length ? `${D.recs.length}件` : '';
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), funds = D.funds.filter((f) => !(auto && f.guess));
   $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
   $('inset').replaceChildren(...D.income.map((c) => { const lock = c === D.restIncome, r = line(c, lock ? 'まだ分けてない分' : '', '', lock ? null : () => inForm(c), lock ? '' : 'go'); r.dataset.sort = c; return lock ? r : swipe(r, () => confirm(inAsk(c)) && act('/api/income/delete', { name: c })); }));
@@ -1976,6 +1978,10 @@ function draw() {
   $('rules').replaceChildren(...D.moves.map((m) => el('div', { className: 'line' }, el('span', { textContent: `${m.name} → ${moveName(m.to)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/move/forget', { key: m.key }) }))), ...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : D.moves.length ? [] : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
+let told = false; // 積立の知らせで、1回だけ開いておく
+// 収支の中の切りかえ(記録・分類・月ごと)
+let flow = 'list';
+function drawFlow() { for (const b of $('flowTabs').children) { const on = b.dataset.flow === flow; b.ariaPressed = String(on); $(`f-${b.dataset.flow}`).hidden = !on; b.onclick = () => { flow = b.dataset.flow; drawFlow(); }; } }
 // 画面を切りかえる。iPhoneの「戻る」の動きでも帰れるように、ブラウザの履歴に1つずつ足す(y=戻ったときの位置)
 async function open(to) {
   to.from = view === 'page' ? page.from : view; page = to; // from: 戻ったときに出す画面
@@ -2073,19 +2079,16 @@ const lentText = (t) => t.lent > 0 && `払った額${yen(t.amount)}・立て替�
 const CANCELS = { refund: 'キャンセル・返金', part: '一部キャンセルずみ', all: 'キャンセルずみ' };
 function drawList({ count, items }) {
   const all = Boolean($('q').value.trim());
-  $('count').textContent = `${all ? '全部の月から' : ''}${count}件${count > items.length ? `(新しい${items.length}件を表示)` : ''}`;
+  $('count').textContent = all || $('fc').value || count > items.length ? `${all ? '全部の月から' : ''}${count}件${count > items.length ? `(新しい${items.length}件を表示)` : ''}` : '';
   $('empty').hidden = count > 0;
-  $('items').replaceChildren(...items.map((t) => {
-    const cat = el('td');
-    if (t.kind === 'in') cat.append(el('button', { type: 'button', className: 'choose', ariaLabel: `${shop(t)}の分類、${t.category}。変える`, ariaHasPopup: 'dialog', textContent: t.category, onclick: () => openCats({ value: t.category, title: shop(t), income: true, done: (category) => act('/api/category', { id: t.id, category }) }) }));
-    else if (t.kind === 'out') {
-      // 1件ずつに選択欄を入れると、項目が何万個にもなって重いので、押したときだけ分類の画面を出す
-      cat.append(el('button', { type: 'button', className: 'choose', ariaLabel: `${shop(t)}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', textContent: catName(t.category), onclick: () => openCats({ value: t.category, title: shop(t), move: moveOf(t), done: (category) => act('/api/category', { id: t.id, category }) }) }));
-      if (t.category === '未分類') cat.append(' ', el('button', { textContent: '食費にする', onclick: () => act('/api/category', { id: t.id, category: '食費' }) }));
-    } else cat.textContent = '振替';
-    const where = t.kind === 'move' ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
-    return txSwipe(t, el('tr', {}, el('td', { textContent: all ? t.date.replaceAll('-', '/') : md(t.date) }), el('td', { textContent: t.merchant || (t.status === '速報' ? '(お店の名前待ち)' : '—') }, ...(t.cancel ? [el('div', { className: 'note', textContent: CANCELS[t.cancel] })] : []), ...(t.lent ? [el('div', { className: 'note', textContent: `${lentText(t)}${t.who ? `・${t.who}` : ''}` })] : []), ...(t.memo ? [el('div', { className: 'note', textContent: t.memo })] : [])), cat,
-      el('td', { className: 'num', textContent: `${t.kind === 'in' ? '+' : ''}${yen(t.amount)}` }), el('td', { className: 'note', textContent: where }), el('td', { className: 'note', textContent: t.status }), el('td', {}, el('button', { textContent: '直す', onclick: () => txForm(t) }))));
+  let day = '';
+  $('items').replaceChildren(...items.flatMap((t) => {
+    const name = shop(t), move = t.kind === 'move', head = t.date === day ? [] : [el('p', { className: 'mhead', textContent: `${all ? t.date.replaceAll('-', '/') : md(t.date)}(${'日月火水木金土'[new Date(`${t.date}T00:00`).getDay()]})` })]; day = t.date;
+    // 左の絵を押すと分類、ほかを押すと記録を直す
+    const pic = t.category === '未分類' ? el('b', { textContent: '？' }) : icon(move ? MOVES : t.category.split('/')[0]);
+    const cat = move ? el('span', { className: 'ic' }, pic) : el('button', { type: 'button', className: 'ic', ariaLabel: `${name}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', onclick: () => openCats({ value: t.category, title: name, ...(t.kind === 'in' ? { income: true } : { move: moveOf(t) }), done: (category) => act('/api/category', { id: t.id, category }) }) }, pic);
+    const where = move ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
+    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), `${t.kind === 'in' ? '+' : ''}${yen(t.amount)}`, () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
   }));
 }
 
