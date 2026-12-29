@@ -45,6 +45,11 @@ const INCOME = ['給与・報酬', 'ポイント', 'その他の収入'];
 // 銀行の明細には「ト゛」「ヒ゜」のように、点が1文字ずつ離れて入っているものがある。くっつけて「ド」「ピ」にする
 const DOTS = /([ぁ-んァ-ヶｦ-ﾝ])\s*([\u3099\u309A\u309B\u309C\uFF9E\uFF9F])/g;
 const join = (s) => String(s ?? '').replace(DOTS, (_, c, d) => (c + (/[\u3099\u309B\uFF9E]/.test(d) ? '\u3099' : '\u309A')).normalize('NFKC'));
+// PayPayの明細の「ゆうちょ銀行 *****12」。口座の番号を返す('' = 家計簿にない銀行、null = 銀行の口座ではない)
+function bankOf(name) {
+  const m = /^(.*銀行)\s*(\*+\s*\d*)?$/.exec(String(name ?? '').normalize('NFKC').trim()), id = m && { ゆうちょ銀行: 'yucho', 楽天銀行: 'rakuten' }[m[1].trim()];
+  return id || (m && m[2] ? '' : null);
+}
 function norm(s) {
   return String(s ?? '').normalize('NFKC').toLowerCase().replace(/[‐‑–—−]/g, '-').replace(/\s+/g, '');
 }
@@ -182,7 +187,7 @@ function classify(name, rules) {
   for (const [c, tests] of WORDS) if (tests.some((t) => t(n))) return c;
   return '未分類';
 }
-module.exports = { subsOf, EATOUT, OLD, big, renew, CATEGORIES, LOCKED, INCOME, join, norm, fold, shopKey, classify };
+module.exports = { subsOf, EATOUT, OLD, big, renew, CATEGORIES, LOCKED, INCOME, join, bankOf, norm, fold, shopKey, classify };
 };
 M['calendar'] = (module) => {
 // 投信の約定日の予測。日付は 'YYYY-MM-DD'。
@@ -328,6 +333,7 @@ class Ledger {
       if (t.fixed || t.lent || t.cancels) continue;
       const n = String(t.merchant || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(), atm = /^カード( |$)/.test(n);
       if (atm && t.kind === 'in' && t.dst === 'yucho') Object.assign(t, { kind: 'move', src: 'cash', category: '' });
+      if (t.kind === 'out' && t.src === 'paypay' && t.ev & EV.paypay && t.amount > 0 && C.bankOf(t.merchant) !== null) Object.assign(t, { kind: 'move', dst: C.bankOf(t.merchant), category: '' }); // PayPayから銀行に戻した分
       if (t.kind !== 'out' || !banks.has(t.src) || t.amount <= 0) continue;
       const to = learned.get(C.shopKey(t.merchant)) || (atm && t.src === 'yucho' ? 'cash' : ''), m = n.replace(/ /g, '');
       const dst = to === 'cash' ? 'cash' : /(楽天|ラクテン)カ[^ァ-ヶ]ド/.test(m) ? 'card' : /(paypay|ペイペイ|ワイジェイ|ワイジエイ|yj|yahoo!?(japan)?|ヤフー|ヤフ-)カ[^ァ-ヶ]ド/.test(m) ? 'paypaycard' : to === 'bill' ? ['card', 'paypaycard'].find((c) => this.payBank(c)?.id === t.src) || 'card' : split && !/デビット/.test(m) && /paypay|ペイペイ/.test(m) ? 'paypay' : '';
@@ -338,7 +344,7 @@ class Ledger {
   // まとめる前の記録は parts に残して、splitMove で戻せる。同じ明細に2行あるもの、手入力どうしは、本当に2回かもしれないのでまとめない
   joinMoves() {
     const type = new Map(this.d.accounts.map((a) => [a.id, a.type])), bank = (id) => type.get(id) === 'bank';
-    const spots = new Set(this.d.spots.map((s) => s.tx)), can = (t) => t.amount > 0 && !t.lent && !t.back && !t.cancels && !isBuy(t) && !spots.has(t.id) && !(t.ev & EV.rec);
+    const spots = new Set(this.d.spots.map((s) => s.tx)), can = (t) => t.amount > 0 && !t.feeOf && !t.lent && !t.back && !t.cancels && !isBuy(t) && !spots.has(t.id) && !(t.ev & EV.rec);
     const ids = (t) => [t.id, ...(t.parts || []).map((p) => p.id)], paylike = (t) => /paypay|ペイペイ/.test(C.norm(t.merchant));
     const loose = (t) => t.kind === 'move' || (t.kind === 'out' ? (t.category === '未分類' && !t.fixed) || paylike(t) : t.category === 'その他の収入' && !t.fixed); // 分類を決めてある買い物や給料は、振替にしない
     const transfer = (t) => /振込|振替|送金|フリコミ|フリカエ|ソウキン/.test(C.norm(t.merchant));
@@ -357,9 +363,18 @@ class Ledger {
     for (;;) {
       const by = new Map(); for (const t of this.d.tx) if (can(t) && loose(t)) by.set(t.amount, [...(by.get(t.amount) || []), t]);
       const found = []; for (const l of by.values()) for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) { const gap = pairOf(l[i], l[j]); if (gap !== null) found.push([gap, l[i], l[j]]); }
-      if (!found.length) return;
+      if (!found.length) break;
       const used = new Set(); // 日付が近い組からまとめる
       for (const [, a, b] of found.sort((x, y) => x[0] - y[0])) { if (used.has(a) || used.has(b)) continue; used.add(a); used.add(b); this.joinTwo(a, b); }
+    }
+    // PayPayから銀行に戻したお金は、何日かあとに、手数料の100円を引いて届くことがある
+    const outs = this.d.tx.filter((t) => can(t) && t.kind === 'move' && t.src === 'paypay' && t.ev & EV.paypay && !(t.ev & EV.bank)).sort((a, b) => (a.date < b.date ? -1 : 1));
+    for (const w of outs) {
+      const b = this.d.tx.filter((t) => can(t) && t.kind === 'move' && t.src === 'paypay' && bank(t.dst) && t.ev & EV.bank && !(t.ev & EV.paypay) && (!w.dst || w.dst === t.dst) && [0, 100].includes(w.amount - t.amount) && t.date >= w.date && dayDiff(t.date, w.date) <= 7 && ![t, w].some((x) => (x.apart || []).some((i) => ids(x === t ? w : t).includes(i)))).sort((x, y) => (x.date < y.date ? -1 : 1))[0];
+      if (!b) continue;
+      const fee = w.amount - b.amount, id = w.id; if (!fee) { this.joinTwo(b, w); continue; }
+      Object.assign(b, { parts: [...(b.parts || [structuredClone(b)]), ...(w.parts || [structuredClone(w)])], ev: b.ev | w.ev, maybe_same: b.maybe_same === id ? null : b.maybe_same }); delete w.parts;
+      Object.assign(w, { kind: 'out', amount: fee, dst: '', merchant: 'PayPay 出金手数料', category: this.hasCat('その他/手数料') ? 'その他/手数料' : 'その他', maybe_same: null, feeOf: b.id });
     }
   }
   joinTwo(a, b) {
@@ -375,7 +390,7 @@ class Ledger {
   splitMove({ id }) {
     const t = this.get(id); must(t.parts, 'これは1件の記録だよ');
     const all = t.parts.map((p) => p.id), back = t.parts.map((p) => ({ ...p, maybe_same: null, apart: [...(p.apart || []), ...all.filter((x) => x !== p.id)] }));
-    this.d.tx = this.d.tx.flatMap((x) => (x === t ? back : [x])); this.pair();
+    this.d.tx = this.d.tx.flatMap((x) => (x === t ? back : x.feeOf === id ? [] : [x])); this.pair();
   }
   // お店の名前で「これはカードの引き落とし / 現金の引き出し」と覚える
   setMove({ id, to }) {
@@ -844,7 +859,7 @@ class Ledger {
   get(id) { const t = this.d.tx.find((x) => x.id === id); must(t, 'その記録は見つからないよ'); return t; }
   remove({ id }) {
     this.get(id);
-    const gone = new Set([id, ...this.d.tx.filter((t) => t.cancels === id && t.ev === EV.manual).map((t) => t.id)]); // 自分で足したキャンセルも一緒に消す
+    const gone = new Set([id, ...this.d.tx.filter((t) => t.feeOf === id || (t.cancels === id && t.ev === EV.manual)).map((t) => t.id)]); // 自分で足したキャンセルも一緒に消す
     for (const s of this.d.spots.filter((x) => gone.has(x.tx))) this.dropSpot(s);
     this.d.tx = this.d.tx.filter((t) => !gone.has(t.id)); this.d.buys = this.d.buys.filter((b) => !gone.has(b.tx));
     for (const t of this.d.tx) { if (gone.has(t.maybe_same)) t.maybe_same = null; if (gone.has(t.back)) delete t.back; } // 返ってきたお金の記録は残す(残高がずれないように)
@@ -1041,7 +1056,7 @@ module.exports = { SEC, CANCEL, Ledger, InputError, validDate, ymd };
 M['importers'] = (module) => {
 // CSVとメールから「日付・店名・金額」だけを取り出す。ほかの列はここで捨てる。
 const { validDate, ymd, SEC, CANCEL } = require('./ledger');
-const { join } = require('./classify');
+const { join, bankOf } = require('./classify');
 
 class FormatError extends Error {}
 
@@ -1152,10 +1167,11 @@ function readPayPay(body, col, bad) {
     const net = !pt ? yen : !rest ? 0 : yen - (toYen(pt[1] || '0') || 0);
     if (net <= 0) return;
     const own = /PayPay\s*(カード|クレジット)/i.test(how) ? 'paypaycard' : /クレジット|VISA|Master|JCB|AMEX/i.test(how) ? 'card' : 'paypay';
-    const name = cleanName(r[c.who]).replace(/^-$/, '') || what;
+    const name = cleanName(r[c.who]).replace(/^-$/, '') || what, bank = bankOf(name);
+    if (/ポイント運用/.test(name)) return; // ポイントはおまけなので数えない
     let rec;
-    if (what.includes('チャージ') && inn) rec = { kind: 'move', amount: net, src: '', dst: 'paypay' };
-    else if (what.includes('出金') && out) rec = { kind: 'move', amount: net, src: 'paypay', dst: '' };
+    if (what.includes('チャージ') && inn) rec = { kind: 'move', amount: net, src: bank || '', dst: 'paypay' };
+    else if (out && (what.includes('出金') || (bank !== null && own === 'paypay'))) rec = { kind: 'move', amount: net, src: 'paypay', dst: bank || '' }; // 銀行に戻した分
     else if (out) rec = { kind: 'out', amount: net, src: own };
     else if (CANCEL.test(what)) rec = { kind: 'out', amount: -net, src: own }; // 返金は支出から引く
     else rec = { kind: 'in', amount: net, dst: 'paypay' };
