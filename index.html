@@ -31,6 +31,8 @@
   <p id="error" role="alert" hidden></p>
   <section id="sameBox" hidden><h2>これ同じ？</h2><ul id="same"></ul></section>
 
+  <section id="shopBox" hidden><h2>どの分類のお店？</h2><p class="note">予測できなかったお店だよ。1回選ぶと、同じお店はこれからも勝手に分かれるよ。</p><div id="shops"></div></section>
+
   <div id="v-home" class="grid">
     <section><h2>サッと入力</h2>
       <form id="quick"><label>金額 <input id="amount" inputmode="numeric" autocomplete="off" placeholder="1,280"></label>
@@ -53,7 +55,7 @@
 
   <div id="v-set" class="grid" hidden>
     <section><h2>CSVを読み込む</h2><p class="note">楽天カード、PayPay、楽天銀行、ゆうちょ銀行、楽天証券を自動で見分けるよ。楽天証券は、投資信託の「取引履歴」(期間は「すべて」)か、「保有商品一覧」の「すべて」のCSVだよ。PayPayはメールじゃなくて、このCSVで入れてね。</p>
-      <input id="file" type="file" accept=".csv" multiple hidden><div class="row"><button id="pick" class="pri">CSVを選ぶ</button><span class="note">まとめて選べるよ</span></div><div id="uploaded" role="status"></div><h3>読み込みの記録</h3><ul id="log"></ul><p class="note">アプリの版: 973f</p></section>
+      <input id="file" type="file" accept=".csv" multiple hidden><div class="row"><button id="pick" class="pri">CSVを選ぶ</button><span class="note">まとめて選べるよ</span></div><div id="uploaded" role="status"></div><h3>読み込みの記録</h3><ul id="log"></ul><p class="note">アプリの版: 1d8e</p></section>
     <section><h2>予算</h2><form id="settings"><label>食費の予算(1か月) <input id="budget" inputmode="numeric" autocomplete="off"></label>
       <label><input id="eatOut" type="checkbox"> 外食も食費に入れる</label><div class="row"><button class="pri">保存</button><span id="saved" role="status"></span></div></form></section>
     <section><div class="hd"><h2>毎月の支払い</h2><button id="addRec">追加</button></div><p class="note">家賃やサブスクを入れておくと、支払日に勝手に記録するよ。</p><div id="recs"></div></section>

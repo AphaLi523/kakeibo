@@ -34,25 +34,31 @@ const SMALL = { ァ: 'ア', ィ: 'イ', ゥ: 'ウ', ェ: 'エ', ォ: 'オ', ッ:
 const fold = (s) => norm(s).replace(/ー/g, '-').replace(/[ァィゥェォッャュョヮ]/g, (c) => SMALL[c]);
 // 「ローソン 渋谷店」「ローソン 新宿店」を同じ店とみなすためのキー
 function shopKey(name) {
-  const n = String(name ?? '').normalize('NFKC').trim();
+  const n = String(name ?? '').normalize('NFKC').replace(/利用国[A-Z]{3}\s*$/, '').trim();
   const cut = n.replace(/[\s/・-]+[^\s/・-]*(店|支店|本店|営業所|駅前)$/u, '');
   return norm(cut.length >= 2 ? cut : n);
 }
 // 上から順に調べて、最初に当たったもの
 const WORDS = [
+  // 短い言葉に先に当たってしまうお店(イオンモバイルが「イオン」になるなど)は、ここで先に決める
+  ['通信費', 'イオンモバイル メルカリモバイル'], ['医療・健康', '大学病院 大学附属病院 大学歯科'], ['食費', 'クイーンズ伊勢丹 成城石井 カルディ 京急ストア 京成ストア 相鉄ローゼン ジュピターコーヒー マイバスケツト 楽天西友 ドンキ生鮮'], ['日用品', '100円ショップ ヤマダ電機 ヤマダデンキ'], ['外食', 'レストラン京王'], ['医療・健康', 'イオン薬局 クリエイト薬局 ウエルシア薬局処方 ライフクリニック スポーツクラブ フィットネス エニタイム anytimefitness チョコザップ chocozap コナミスポーツ カーブス ゴールドジム ルネサンス ティップネス'],
+  ['趣味・娯楽', 'イオンエンターテイメント イオンシネマ 楽天トラベル じゃらん booking.com agoda expedia airbnb 一休.com アパホテル 東横イン ルートイン ドーミーイン ホテル 旅館 温泉 スーパー銭湯 銭湯 ラウンドワン roundone タイトーステーション namco ナムコ gigo usj ユニバーサル・スタジオ ユニバーサルスタジオ キッザニア dmm fanza bookwalker コミックシーモア ピッコマ piccoma ebookjapan pixiv booth.pm ファンティア fanbox twitch patreon ticketmaster livepocket zaiko sma-ticket ソニーミュージック ポニーキャニオン ビクターオンライン ポケモンセンター サンリオ ジャンプショップ 駿河屋 スルガヤ まんだらけ らしんばん メロンブックス とらのあな hmv 新星堂 山野楽器銀座cd ダーツ ボウリング ボーリング 快活club 快活クラブ 自遊空間 マンガ喫茶 漫画喫茶 ネットカフェ 競馬 宝くじ パチンコ'],
+  ['交通費', 'jr東日本 jr西日本 jr東海 えきねっと エキネツト スマートex ex予約 yahoo!乗換 スカイマーク ピーチアビエーション peach.aero ジェットスター jetstar 全日空 日本航空 レンタカー カーシェア オリックスカーシェア タイムズカー ループ(luup) luup ドコモバイクシェア ハローサイクリング 日本交通 didi s.ride ニモカ manaca sugoca toica kitaca'],
+  ['機材・ソフト', 'アマゾンウェブサービス amazonwebservices aws microsoft マイクロソフト google*cloud googlecloud googleone google*one figma notion zoom.us vercel cloudflare お名前.com ムームードメイン さくらインターネット xserver エックスサーバー native*instruments waves.com wavesaudio fabfilter xlnaudio spitfire arturia presonus ableton avid.com antares celemony melodyne plugin-boutique pluginboutique loopmasters soundtoys softube uaudio universalaudio yamaha ヤマハミュージック ローランド roland rockoon ロックオン 宮地楽器 山野楽器 クロサワ楽器 イシバシガツキ 池部楽器 ミュージックランドkey midjourney cursor perplexity dlsite'],
+  ['家賃・住居', '引越 ヒツコシ サカイ引越 アート引越 トランクルーム キュラーズ 火災保険 保証会社 日本セーフティー 全保連 エイブル ミニミニ アパマン エポスカード家賃'],
   ['日用品', 'スギ薬局 コスモス薬品 ウエルシア'], ['交通費', 'モバイルsuica'], ['外食', 'ガスト タンタンメン 担々麺'], ['趣味・娯楽', 'ローソンエンタ アマゾンプライム amazonprime primevideo プライムビデオ kindle audible'],
   ['家賃・住居', '家賃 賃料 管理費 不動産 レオパレス 大東建託 ur賃貸'],
-  ['水道・光熱費', '電力 電気 ガス 水道 でんき エネルギー'],
-  ['通信費', 'ドコモ docomo ソフトバンク softbank ワイモバイル 楽天モバイル povo uqモバイル ahamo linemo au料金 nuro 携帯'],
-  ['交通費', 'suica pasmo icoca jr 鉄道 電鉄 メトロ 高速バス 都営バス 交通局 タクシー go株式会社 uber*trip etc 高速道路 駐車 タイムズ パーキング ana jal eneos 出光'],
+  ['水道・光熱費', '東京電力 東電 テプコ tepco 電力 電気 デンキリヨウ 都市ガス 東京ガス トウキヨウガス 大阪ガス オオサカガス 東邦ガス ニチガス ニツポンガス エネオスでんき eneosでんき ガス料金 ガスリヨウ 水道 スイドウ でんき エネルギー looop'],
+  ['通信費', 'ドコモ docomo ソフトバンク softbank ワイモバイル 楽天モバイル povo uqモバイル ahamo linemo au料金 nuro 携帯 kddi auかんたん ソフトバンクm ラクテンモバイル mineo iijmio iij nttコミュニケーションズ nttフアイナンス nttファイナンス ntt東日本 ntt西日本 日本通信 ocn biglobe ビッグローブ so-net ソネット nifty ニフティ wimax j:com jcom プロバイダ フレッツ 光回線 airalo skype 郵便局 日本郵便 ニホンユウビン レターパック ヤマト運輸 クロネコヤマト 佐川急便'],
+  ['交通費', 'suica pasmo icoca jr 鉄道 電鉄 メトロ 高速バス 都営バス 交通局 タクシー go株式会社 uber*trip etc 高速道路 駐車 タイムズ パーキング ana jal eneos エネオス 出光 イデミツ apollostation コスモ石油 コスモセキユ シェル昭和 キグナス ガソリン 京王電鉄 東急電鉄 小田急電鉄 西武鉄道 東武鉄道 京急 京成 相鉄 阪急電鉄 阪神電車 近鉄 南海電鉄 都バス 市バス 京王バス 東急バス 関東バス 西武バス 京急バス 神奈中 モノレール ゆりかもめ つくばエクスプレス タクシ- フエリー フェリー リパーク コインパーキング 三井のリパーク npc24h 駐輪 自転車'],
   ['機材・ソフト', 'サウンドハウス 島村楽器 石橋楽器 楽器 plugin splice adobe steinberg nativeinstruments izotope synthesia seemusic cubase image-line イケベ シマムラガッキ openai chatgpt anthropic claude.ai github canva icloud dropbox'],
-  ['学び・仕事', '書店 紀伊國屋 ジュンク堂 学費 授業 受験 udemy 文房具 ブックオフ bookoff 有隣堂 三省堂'],
-  ['趣味・娯楽', 'netflix spotify youtube 映画 シネマ カラオケ ビッグエコー まねきねこ nintendo 任天堂 playstation steam ゲーム チケット ぴあ ローチケ イープラス アニメイト tower tsutaya disney apple.com/bill ディズニー ヨミウリランド ヨミランクラブ プールワイ 水族館 動物園 ユーネクスト u-next hulu dazn abema ニコニコ googleplay'],
-  ['医療・健康', '薬局 病院 クリニック 医院 歯科 眼科 皮膚科 調剤 ジム ヤッキョク'],
-  ['衣服・美容', 'ユニクロ uniqlo ジーユー zozo しまむら zara h&m 美容 ヘア サロン hotpepperbeauty abc-mart 無印良品 シマムラ'],
-  ['外食', 'マクドナルド モスバーガー ケンタッキー スターバックス スタバ starbucks ドトール タリーズ コメダ カフェ 珈琲 コーヒー 喫茶 サイゼリヤ デニーズ ジョナサン 吉野家 松屋 すき家 なか卯 丸亀 はなまる 王将 日高屋 ラーメン らーめん 寿司 スシロー 焼肉 居酒屋 鳥貴族 クラスシ クラズシ ハマズシ カッパズシ 餃子 ギョウザ ヨシノヤ マツヤ スキヤ ナカウ マルカメ ヒダカヤ トリキゾク サンマルク プロント ベローチェ ルノアール エクセルシオール ロイヤルホスト バーミヤン ココス 富士そば フジソバ ココイチ 壱番屋 イチバンヤ フレッシュネス ロッテリア サーティワン 魚民 磯丸 ウーバーイーツ デマエカン 食堂 レストラン カレー ピザ バーガー サブウェイ ミスタードーナツ ubereats 出前館 うどん そば 定食 大戸屋 やよい軒'],
-  ['日用品', 'マツモトキヨシ マツキヨ ツルハ サンドラッグ ココカラファイン クリエイト ドラッグ ダイソー daiso セリア キャンドゥ ニトリ カインズ コーナン ホームセンター ロフト ハンズ ドンキ ドン・キホーテ クリーニング コジマ ビックカメラ ヨドバシ ヤマダデンキ ケーズデンキ エディオン ノジマ スリーコインズ 3coins モノタロウ アマゾン amazon 楽天市場 ラクテンイチバ メルカリ'],
-  ['食費', 'セブン-イレブン セブンイレブン ファミリーマート ファミマ ローソン ミニストップ デイリーヤマザキ ニューデイズ newdays イオン マックスバリュ まいばすけっと 西友 seiyu ライフ 業務スーパー オーケー サミット マルエツ イトーヨーカドー 東急ストア ヤオコー ベルク ロピア オオゼキ スーパー 成城石井 カルディ コープ 生協 ベーカリー パン屋 青果 精肉 鮮魚 コストコ イナゲヤ いなげや ハナマサ ビッグエー セイユウ ダイエー'],
+  ['学び・仕事', '書店 紀伊國屋 ジュンク堂 学費 授業 受験 udemy 文房具 ブックオフ bookoff 有隣堂 三省堂 丸善 マルゼン くまざわ 文教堂 未来屋 リブロ ヴィレッジヴァンガード ビレッジバンガード ブックファースト 書房 ブックス honto coursera skillshare progate スクール 教室 学院 大学 専門学校 検定 セミナー 模試 予備校 コンビニ印刷 キンコーズ kinkos ラクスル raksul 印刷 インサツ 文具 伊東屋 世界堂 セカイドウ トウールズ 画材'],
+  ['趣味・娯楽', 'netflix spotify youtube 映画 シネマ カラオケ ビッグエコー まねきねこ nintendo 任天堂 playstation steam ゲーム チケット ぴあ ローチケ イープラス アニメイト tower tsutaya disney apple.com/bill ディズニー ヨミウリランド ヨミランクラブ プールワイ 水族館 動物園 ユーネクスト u-next hulu dazn abema ニコニコ googleplay google*play itunes apple.com appstore fod wowow スカパー radiko crunchyroll lemino epicgames epic*games riotgames valve xbox バンダイ bandai コナミ スクウェア・エニックス カプコン ホヨバース hoyoverse cygames ガチャ ゲオ geo カラオケ館 カラオケノテツジン ジャンカラ コートダジュール コンサート ライブハウス 劇場 美術館 博物館 遊園地 サンリオピューロランド 花やしき 東京ドーム スタジアム ゲ-ムセンター 玩具 トイザらス おもちゃ ホビー 手芸 ユザワヤ オカダヤ キャンプ アウトドア スポーツオーソリティ ゴルフ 釣具'],
+  ['医療・健康', '薬局 病院 クリニック 医院 歯科 眼科 皮膚科 調剤 ジム ヤッキョク 医療 病医院 内科 外科 小児科 耳鼻 整形 婦人科 産婦人科 心療 デンタル シカイイン 接骨 整骨 整体 鍼灸 マッサージ りらくる ヨガ yoga コンタクト メガネ 眼鏡 jins ゾフ zoff 健康保険 健診'],
+  ['衣服・美容', 'ユニクロ uniqlo gu ジーユー zozo しまむら zara h&m 美容 ヘア サロン hotpepperbeauty abc-mart 無印良品 シマムラ ムジルシ muji gu.com アベイル バースデイ gap ワークマン ライトオン ウィゴー wego earthmusic ローリーズファーム アダストリア ビームス beams アーバンリサーチ ユナイテッドアローズ shein temu grl グレイル 夢展望 アシックス asics nike ナイキ アディダス adidas コンバース 靴下屋 シューズ 東京靴流通 アクセサリー ジュエリー ネイル まつげ 脱毛 理容 理髪 床屋 qbハウス qbhouse ヘアー ホットペッパービューティ コスメ cosme アットコスメ 化粧品 ロクシタン ロフトコスメ ルミネ パルコ parco 丸井 マルイシティ アトレ 伊勢丹 三越 高島屋 タカシマヤ 大丸 松坂屋 そごう 西武百貨店 アウトレット'],
+  ['外食', 'マクドナルド モスバーガー ケンタッキー スターバックス スタバ starbucks ドトール タリーズ コメダ カフェ 珈琲 コーヒー 喫茶 サイゼリヤ デニーズ ジョナサン 吉野家 松屋 すき家 なか卯 丸亀 はなまる 王将 日高屋 ラーメン らーめん 寿司 スシロー 焼肉 居酒屋 鳥貴族 クラスシ クラズシ ハマズシ カッパズシ 餃子 ギョウザ ヨシノヤ マツヤ スキヤ ナカウ マルカメ ヒダカヤ トリキゾク サンマルク プロント ベローチェ ルノアール エクセルシオール ロイヤルホスト バーミヤン ココス 富士そば フジソバ ココイチ 壱番屋 イチバンヤ フレッシュネス ロッテリア サーティワン 魚民 磯丸 ウーバーイーツ デマエカン 食堂 レストラン カレー ピザ バーガー サブウェイ ミスタードーナツ ubereats 出前館 うどん そば 定食 大戸屋 やよい軒 バーガーキング burgerking ウェンディーズ ファーストキッチン シェイクシャック kfc mcdonald マクドナルド 松のや マイカリー食堂 かつや 松乃家 ゆで太郎 小諸そば 天丼 てんや 天下一品 一蘭 イチラン 一風堂 幸楽苑 リンガーハット 来来亭 丸源 くら寿司 はま寿司 かっぱ寿司 すし 鮨 スシ 銀だこ たこ焼 お好み焼 とんかつ トンカツ 牛角 焼き鳥 焼鳥 串カツ 串かつ しゃぶ シャブ しゃぶ葉 温野菜 和民 白木屋 塚田農場 一軒め酒場 金の蔵 酒場 bar ダイニング dining キッチン kitchen ビストロ トラットリア イタリアン 中華 韓国料理 ステーキ いきなりステーキ ペッパーランチ ハンバーグ びっくりドンキー ビックリドンキ- ビッグボーイ 夢庵 ステーキガスト 和食さと 木曽路 カプリチョーザ 鎌倉パスタ ジョリーパスタ スパゲッティ パスタ ドミノ ピザーラ ピザハット クリスピー ミスド ハーゲンダッツ ゴンチャ 貢茶 ジアレイ タピオカ 上島珈琲 猿田彦 ブルーボトル 星乃 むさしの森 カフエ cafe coffee tully スイーツ クレープ パンケーキ 甘味 茶屋 パーラー フードコート 弁当 ほっともっと ホットモット オリジン ほっかほっか wolt menu株式会社 食事 料理 食べ放題 グリル 屋台 立ち飲み 立呑 飲食'],
+  ['日用品', 'マツモトキヨシ マツキヨ ツルハ サンドラッグ ココカラファイン クリエイト ドラッグ ダイソー daiso セリア キャンドゥ ニトリ カインズ コーナン ホームセンター ロフト ハンズ ドンキ ドン・キホーテ クリーニング コジマ ビックカメラ ヨドバシ ヤマダデンキ ケーズデンキ エディオン ノジマ スリーコインズ 3coins モノタロウ アマゾン amazon 楽天市場 ラクテンイチバ メルカリ スギヤマ薬品 ヤツクスドラツグ クスリのアオキ クスリノアオキ ゲンキー ダイコクドラッグ サツドラ セイムス カワチ薬品 トモズ くすりの福太郎 キリン堂 ウェルパーク v・drug ぱぱす パパス ドラツグ キャンドゥー ワッツ ダイソ- standardproducts フランフラン francfranc ikea イケア ビバホーム スーパービバ コメリ ジョイフル本田 島忠 dcm ケーヨーデイツー ロイヤルホームセンター ナフコ オートバックス イエローハット ジョーシン 上新電機 ソフマップ アップルストア applestore yahoo!ショッピング ヤフーショッピング yahoo!フリマ paypayモール paypayフリマ ラクマ qoo10 aliexpress アリエクスプレス aupayマーケット ヨドバシ.com lohaco アスクル askul 雑貨 生活雑貨 ファンシー 花屋 フラワー 青山フラワー コインランドリー ランドリー 白洋舍 ペットショップ ペット用品 ドン.キホーテ ディスカウント オリンピック olympic'],
+  ['食費', 'セブン-イレブン セブンイレブン ファミリーマート ファミマ ローソン ミニストップ デイリーヤマザキ ニューデイズ newdays イオン マックスバリュ まいばすけっと 西友 seiyu ライフ 業務スーパー オーケー サミット マルエツ イトーヨーカドー 東急ストア ヤオコー ベルク ロピア オオゼキ スーパー 成城石井 カルディ コープ 生協 ベーカリー パン屋 青果 精肉 鮮魚 コストコ イナゲヤ いなげや ハナマサ ビッグエー セイユウ ダイエー セブン-イレブン 7-eleven seveneleven lawson familymart ナチュラルローソン セイコーマート ポプラ ヤマザキショップ コンビニ aeon ザ・ビッグ マックスバリユ マイバスケツト ピーコックストア peacock ok株式会社 オ-ケ- summit 東武ストア 京王ストア 小田急oxストア 京急ストア 相鉄ローゼン いなげや コモディイイダ マミーマート エコス ベイシア ヤマナカ バロー ロヂャース ラ・ムー ラムー ドンキ生鮮 ジャパンミート ロピア lopia 紀ノ国屋 明治屋 クイーンズ伊勢丹 北野エース ジュピターコーヒー 関西スーパー 平和堂 イズミヤ ゆめタウン ハローズ マルナカ サンリブ 阪急オアシス フレスタ マルショク ハローデイ タイヨー ヨークマート ヨークベニマル ヨークフーズ ウオロク 原信 リオンドール アークス ラルズ コープさっぽろ とくし丸 オイシックス oisix らでぃっしゅ パルシステム ネットスーパー 食品 フーズ フード 食料 市場 八百屋 魚屋 肉屋 米店 酒店 酒屋 リカー やまや カクヤス ベーカリ- 木村屋 アンデルセン ポンパドウル ドンク ヴィドフランス ビ-ドフランス 製パン ケーキ 洋菓子 和菓子 菓子 シャトレーゼ 不二家 コージーコーナー おかしのまちおか 自販機 自動販売機 coke*on cokeon コークオン コカコーラ 伊藤園 サントリー ダイドー'],
 ].map(([c, s]) => [c, s.split(' ').map((w) => {
   const n = fold(w);
   const short = /^[a-z]{1,3}$/.test(n) && new RegExp(`(^|[^a-z])${n}([^a-z]|$)`); // 短い英字は単語としてだけ当てる
@@ -62,6 +68,7 @@ const WORDS = [
 function classify(name, rules) {
   const n = fold(name), k = fold(shopKey(name));
   if (!n) return '未分類';
+  // 1) 直してもらったお店 2) お店の名前にある言葉、の順に予測する
   let best = null;
   for (const r of rules) {
     const m = fold(r.merchant);
@@ -722,6 +729,14 @@ class Ledger {
     const whole = gain !== null && fs.length && fs.every((f) => f.gain !== null) && Math.abs(fs.reduce((m, f) => m + f.gain, 0) - gain) <= n + 1;
     return { gain, cost: whole ? fs.reduce((m, f) => m + f.cost, 0) : 0, some: done.length < own.length, count: n };
   }
+  // 予測できなかったお店。お店ごとにまとめる(分類を選ぶと、同じお店の分は全部その分類になる)
+  unknown() {
+    const m = new Map();
+    for (const t of this.sorted()) if (t.kind === 'out' && t.category === '未分類' && !t.fixed && C.shopKey(t.merchant)) {
+      const k = C.shopKey(t.merchant), x = m.get(k) || m.set(k, { id: t.id, name: t.merchant, count: 0, total: 0 }).get(k); x.count++; x.total += t.amount;
+    }
+    return [...m.values()].sort((a, b) => b.count - a.count || b.total - a.total);
+  }
   summary(month, now = new Date()) {
     must(validMonth(month), '月がおかしいよ');
     const s = { ...this.d.settings }, today = ymd(now), current = today.slice(0, 7) === month;
@@ -745,7 +760,7 @@ class Ledger {
       month, today, settings: s, categories: this.categories(), locked: C.LOCKED, income: C.INCOME,
       total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
       food: { spent, remaining, daysLeft, perDay: daysLeft ? Math.max(0, Math.floor(remaining / daysLeft)) : null },
-      unsorted: by['未分類'] || 0,
+      unsorted: by['未分類'] || 0, unknown: this.unknown(),
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
       months: [5, 4, 3, 2, 1, 0].map((i) => ({ month: back(i), total: sum('out', back(i)), cats: catsOf(back(i)) })),
       accounts, assets: known.some((a) => !a.auto) ? total(known.map((x) => ({ amount: x.balance }))) - cards.reduce((n, c) => n + c.total, 0) : null, cards, pending, buyDay: this.d.buyDay, day: this.day(), invest: this.investOf(accounts), tsumi: this.d.tsumi, tsumiList: TSUMI.map((x) => x.name), spotNames: this.spotNames(),
@@ -1520,6 +1535,10 @@ function draw() {
 
   keep($('quickSrc'), options([['', 'カード・PayPay'], ...D.accounts.filter((a) => a.type !== 'invest').map((a) => [a.id, a.name])]));
   keep($('fc'), options([['', 'すべて'], ...D.categories.map((c) => [c, c]), ['@in', '収入'], ['@move', '振替']]));
+  $('shopBox').hidden = view !== 'home' || !D.unknown.length;
+  $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('select', { ariaLabel: `${s.name}の分類` }, ...options([['', '選んでね'], ...D.categories.filter((c) => c !== '未分類').map((c) => [c, c])]));
+    sel.onchange = () => { const category = sel.value; sel.blur(); if (category) act('/api/category', { id: s.id, category }); };
+    return el('div', { className: 'line' }, el('span', { textContent: s.name }, el('small', { textContent: `${s.count}件・${yen(s.total)}` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
   $('sameBox').hidden = !D.same.length;
   $('same').replaceChildren(...D.same.map((t) => el('li', {},
     el('span', { textContent: `${yen(t.amount)}: ${md(t.date)} ${t.merchant || '(名前なし)'} と ${md(t.maybeSame.date)} ${t.maybeSame.merchant || '(名前なし)'}` }),
