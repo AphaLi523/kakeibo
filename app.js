@@ -1948,7 +1948,7 @@ function drawCats(top) {
   const tile = (name, text, on, onclick) => el('button', { type: 'button', className: 'tile', ariaPressed: String(on), onclick }, icon(name), el('span', { textContent: text }));
   $('catBack').hidden = !top; $('catTitle').textContent = top || '分類を選ぶ';
   $('catTiles').replaceChildren(...(top
-    ? [tile(top, '選ばない', b === top && !s, pick(top)), ...D.subs[top].map((x) => tile(top, x, b === top && s === x, pick(`${top}/${x}`)))]
+    ? D.subs[top].map((x) => tile(top, x, b === top && s === x, pick(`${top}/${x}`)))
     : (out ? D.categories.filter((c) => c !== '未分類') : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => drawCats(c) : pick(c)))));
   $('catDlg').scrollTop = 0; if ($('catDlg').open) $('catTitle').focus();
 }
