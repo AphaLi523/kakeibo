@@ -935,7 +935,7 @@ class Ledger {
     // 全体の資産 = 口座の残高 − カードの使用分。残高を1つも入れていないうちは出さない
     const cards = this.d.accounts.filter((a) => a.type === 'card').map((a) => { const u = this.cardUse(a.id, now); return { id: a.id, name: a.name, total: u.total, next: u.bills[0]?.date || '', late: u.bills.some((b) => b.late) }; });
     return {
-      month, today, settings: s, categories: this.categories(), subs: this.d.subs, movesUsed: [...this.d.tx, ...this.d.recs].some((t) => (t.category || '').split('/')[0] === '現金・カード'), fixedSubs: C.EATOUT, locked: C.LOCKED, income: C.INCOME,
+      month, today, settings: s, categories: this.categories(), subs: this.d.subs, uses: this.d.tx.reduce((o, t) => { if (t.category) o[t.category] = (o[t.category] || 0) + 1; return o; }, {}), movesUsed: [...this.d.tx, ...this.d.recs].some((t) => (t.category || '').split('/')[0] === '現金・カード'), fixedSubs: C.EATOUT, locked: C.LOCKED, income: C.INCOME,
       total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
       food: { spent, remaining, daysLeft, perDay: daysLeft ? Math.max(0, Math.floor(remaining / daysLeft)) : null },
       unsorted: by['未分類'] || 0, unknown: this.unknown(),
@@ -1969,13 +1969,14 @@ function recForm(r) {
 }
 // 大カテゴリの画面。小カテゴリを足す・直す・消すのもここから
 function catForm(c) {
+  const used = Object.entries(D.uses).reduce((n, [k, v]) => (k.split('/')[0] === c ? n + v : n), 0);
   const lock = D.locked.includes(c), name = input(c, { disabled: lock }), box = el('div', { className: 'subs' }), list = el('div'), err = el('p', { className: 'bad', role: 'alert' });
   // 小カテゴリは、この画面のまま足す・消す・並べかえる
   const run = async (path, data) => { err.textContent = ''; try { await api(path, data); await load(true); } catch (e) { err.textContent = e.message; return false; } finally { draw(); } return true; };
   const draw = () => list.replaceChildren(...(D.subs[c] || []).map((s) => {
     const r = el('div', { className: 'line' }, el('span', { textContent: s }), el('span', { className: 'btns' },
       ...(D.fixedSubs.includes(`${c}/${s}`) ? [] : [el('button', { type: 'button', textContent: '直す', ariaLabel: `${s}を直す`, onclick: () => subForm(c, s) })]),
-      el('button', { type: 'button', className: 'del', textContent: '削除', ariaLabel: `${s}を削除`, onclick: () => confirm(`${s}を削除する？この記録は「${c}」に残るよ。`) && run('/api/category/delete', { name: `${c}/${s}` }) })));
+      el('button', { type: 'button', className: 'del', textContent: '削除', ariaLabel: `${s}を削除`, onclick: () => confirm(`「${s}」を削除する？${D.uses[`${c}/${s}`] ? `\n買い物の記録${D.uses[`${c}/${s}`]}件は消えないで、「${c}」に入るよ。` : ''}`) && run('/api/category/delete', { name: `${c}/${s}` }) })));
     r.dataset.sort = s; return r;
   }));
   const add = input('', { placeholder: '新しい小カテゴリ', ariaLabel: '新しい小カテゴリ', maxLength: 20 });
@@ -1986,7 +1987,7 @@ function catForm(c) {
     box.append(el('b', { textContent: '小カテゴリ' }), list, el('div', { className: 'addrow' }, add, el('button', { type: 'button', textContent: '追加', onclick: put })), err);
   }
   openForm(c || '大カテゴリを追加', [field('名前', name), ...(lock ? [none('ここは計算で使うから、名前は変えられないよ。')] : []), ...(c ? [box] : [])],
-    () => (add.value.trim() ? ['/api/category/save', { parent: c, name: add.value }] : ['/api/category/save', { old: c, name: name.value }]), c && !lock && { ask: `${c}を削除する？中の小カテゴリも削除されて、この分類の記録は「未分類」になるよ。`, path: '/api/category/delete', data: { name: c } }, null,
+    () => (add.value.trim() ? ['/api/category/save', { parent: c, name: add.value }] : ['/api/category/save', { old: c, name: name.value }]), c && !lock && { ask: `「${c}」を小カテゴリごと削除する？${used ? `\n買い物の記録${used}件は消えないで、「未分類」に入るよ。` : ''}`, path: '/api/category/delete', data: { name: c } }, null,
     c ? null : () => catForm(name.value.trim())); // 足したら、そのまま小カテゴリを足せるようにする
 }
 function subForm(c, s) {
