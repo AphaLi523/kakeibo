@@ -1660,7 +1660,7 @@ const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts);
 // 分類は「大カテゴリ/小カテゴリ」。同じ名前の小カテゴリが2つ以上あるものは、大カテゴリも書く
 const catName = (c) => { const [b, s] = c.split('/'); return s === undefined ? b : s ? `${b} › ${s}` : `${b}(小カテゴリなし)`; };
 const subName = (c) => { const [b, s] = c.split('/'); return s === 'その他' || D.categories.includes(s) || D.categories.filter((x) => D.subs[x].includes(s)).length > 1 ? `${s}(${b})` : s; };
-const catOptions = (value, skip) => D.categories.filter((c) => c !== skip).map((c) => (D.subs[c].length ? el('optgroup', { label: c }, ...options([[c, c], ...D.subs[c].map((s) => [`${c}/${s}`, subName(`${c}/${s}`)])], value)) : options([[c, c]], value)[0]));
+const catOptions = (value) => D.categories.map((c) => (D.subs[c].length ? el('optgroup', { label: c }, ...options([[c, c], ...D.subs[c].map((s) => [`${c}/${s}`, subName(`${c}/${s}`)])], value)) : options([[c, c]], value)[0]));
 const none = (t) => el('p', { className: 'note', textContent: t });
 function bars(box, rows, click) {
   const max = Math.max(1, ...rows.map((r) => r.value));
@@ -1718,8 +1718,7 @@ function draw() {
   drawQuick();
   keep($('fc'), [...options([['', 'すべて']]), ...catOptions(), ...options([['@in', '収入'], ['@move', '振替']])]);
   $('shopBox').hidden = view !== 'flow' || !D.unknown.length;
-  $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('select', { ariaLabel: `${s.name}の分類` }, ...options([['', '選んでね']]), ...catOptions('', '未分類'));
-    sel.onchange = () => { const category = sel.value; sel.blur(); if (category) act('/api/category', { id: s.id, category }); };
+  $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('button', { type: 'button', className: 'choose', ariaLabel: `${s.name}の分類を選ぶ`, ariaHasPopup: 'dialog', textContent: '選んでね ›', onclick: () => openCats({ title: s.name, done: (category) => act('/api/category', { id: s.id, category }) }) });
     return el('div', { className: 'line' }, el('span', { textContent: s.name }, el('small', { textContent: `${s.count}件・${yen(s.total)}` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
   $('sameBox').hidden = view !== 'flow' || !D.same.length;
   $('same').replaceChildren(...D.same.map((t) => el('li', {},
@@ -1944,6 +1943,9 @@ function drawQuick() {
 }
 // 分類を選ぶ画面。top がなければ大カテゴリ、あればその小カテゴリを並べる
 const still = matchMedia('(prefers-reduced-motion:reduce)');
+// いま選んでいる分類の行き先。{ value: 選択中, income: 収入の分類か, title: だれの分類か, done: 決まったとき }
+let ask = {};
+function openCats(to) { ask = to; drawCats(); $('catDlg').showModal(); $('catTitle').focus(); }
 function closeCats() { // 下にすべらせてから閉じる
   const d = $('catDlg'); if (!d.open || d.classList.contains('closing')) return;
   d.classList.add('closing'); setTimeout(() => { d.close(); d.classList.remove('closing'); }, still.matches ? 0 : 230);
@@ -1956,19 +1958,19 @@ function slideCats(top) {
   $('catTiles').animate([{ opacity: 0, transform: `translateX(${top ? 48 : -48}px)` }, { opacity: 1, transform: 'none' }], o);
 }
 function drawCats(top) {
-  const out = qKind === 'out', [b, s] = qCat.split('/'), pick = (c) => (e) => {
-    if ($('catDlg').classList.contains('closing')) return;
-    qCat = c; document.querySelectorAll('#catTiles .tile').forEach((x) => { x.ariaPressed = String(x === e.currentTarget); }); drawQuick();
+  const out = !ask.income, [b, s] = (ask.value || '').split('/'), pick = (c) => (e) => {
+    const { done } = ask; if (!done) return; ask.done = null; // 2回押しても1回だけ
+    document.querySelectorAll('#catTiles .tile').forEach((x) => { x.ariaPressed = String(x === e.currentTarget); }); done(c);
     setTimeout(closeCats, still.matches ? 0 : 130); // 選んだ枠が見えてから閉じる
   };
   const tile = (name, text, on, onclick) => el('button', { type: 'button', className: 'tile', ariaPressed: String(on), onclick }, icon(name), el('span', { textContent: text }));
-  $('catBack').hidden = !top; $('catTitle').textContent = top || '分類を選ぶ';
+  $('catBack').hidden = !top; $('catTitle').textContent = top || ask.title || '分類を選ぶ';
   $('catTiles').replaceChildren(...(top
     ? D.subs[top].map((x) => tile(top, x, b === top && s === x, pick(`${top}/${x}`)))
     : (out ? D.categories.filter((c) => c !== '未分類') : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => slideCats(c) : pick(c)))));
   $('catDlg').scrollTop = 0; if ($('catDlg').open) $('catTitle').focus();
 }
-$('qCatBtn').onclick = () => { drawCats(); $('catDlg').showModal(); $('catTitle').focus(); };
+$('qCatBtn').onclick = () => openCats({ value: qCat, income: qKind === 'in', done: (c) => { qCat = c; drawQuick(); } });
 $('catBack').onclick = () => slideCats(); $('catClose').onclick = closeCats; $('catDlg').oncancel = (e) => { e.preventDefault(); closeCats(); };
 $('catDlg').onclick = (e) => { if (e.target === $('catDlg')) closeCats(); }; // 外側を押したら閉じる
 function drawDate() {
