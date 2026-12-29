@@ -306,6 +306,11 @@ class Ledger {
     for (const f of data.funds) { f.from ??= data.accounts.find((a) => a.id === 'rakutensec').an_date || ymd(new Date()); f.plan ??= null; }
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
     if (data.cats !== 2) this.renewCats(data);
+    // 前にゆうちょの「カード」(ATM)を支出や収入で入れた分は、現金との振替に直す(手で直した記録はそのまま)
+    for (const t of data.tx) if (!t.fixed && /^カード( |$)/.test(String(t.merchant || '').normalize('NFKC').trim())) {
+      if (t.kind === 'out' && t.src === 'yucho' && t.category === '未分類' && t.amount > 0 && !t.lent) Object.assign(t, { kind: 'move', dst: 'cash', category: '' });
+      else if (t.kind === 'in' && t.dst === 'yucho') Object.assign(t, { kind: 'move', src: 'cash', category: '' });
+    }
     for (const t of data.tx) if (t.kind === 'out' && !t.fixed && t.category === '未分類') t.category = this.classify(t.merchant); // お店の言葉が増えたら、まだ分かれていない分も分ける
     this.pair();
   }
@@ -1101,7 +1106,7 @@ function readBank(body, col, bad, bank) {
     const merchant = bankName([r[c.n], c.n2 >= 0 ? r[c.n2] : ''].filter(Boolean).join(' ')), n = merchant.toLowerCase().replace(/\s/g, '');
     const rec = { kind: v < 0 ? 'out' : 'in', date, amount: Math.abs(v), merchant, src: v < 0 ? bank : '', dst: v < 0 ? '' : bank, externalId: [bank, date, v, n, left].join('|') };
     // 自分の口座どうしの移動は、支出や収入に数えない
-    const other = /atm|現金|キャッシュカード/.test(n) ? 'cash' : /デビット/.test(n) ? '' : SEC.test(n) ? 'rakutensec' : /(paypay|ペイペイ)カ[ー-]ド/.test(n) ? 'paypaycard' : /paypay|ペイペイ/.test(n) ? 'paypay' : v < 0 && /(楽天|ラクテン)カ[ー-]ド/.test(n) ? 'card' : '';
+    const other = /atm|現金|キャッシュカード/.test(n) ? 'cash' : /デビット/.test(n) ? '' : SEC.test(n) ? 'rakutensec' : /(paypay|ペイペイ)カ[ー-]ド/.test(n) ? 'paypaycard' : /paypay|ペイペイ/.test(n) ? 'paypay' : v < 0 && /(楽天|ラクテン)カ[ー-]ド/.test(n) ? 'card' : yucho && String(r[c.n]).normalize('NFKC').trim() === 'カード' ? 'cash' : ''; // ゆうちょの「カード」は、キャッシュカードでATMを使った分
     if (other) { rec.kind = 'move'; rec[v < 0 ? 'dst' : 'src'] = other; }
     else if (v > 0 && CANCEL.test(n)) Object.assign(rec, { kind: 'out', amount: -v, src: bank, dst: '' }); // 口座に返ってきた分は、収入ではなく支出から引く
     else if (v > 0 && /給与|給料|賞与|報酬|キユウヨ|キュウヨ/.test(merchant)) rec.category = '給与・報酬';
