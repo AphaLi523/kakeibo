@@ -365,6 +365,12 @@ class Ledger {
     d.categories[d.categories.indexOf(old)] = n; d.subs[n] = d.subs[old]; delete d.subs[old];
     this.moveCat((c) => (C.big(c) === old ? n + c.slice(old.length) : c));
   }
+  // 並べかえ。parent があれば小カテゴリ。「未分類」はいつも最後
+  sortCategory({ parent, list }) {
+    const d = this.d, now = parent ? d.subs[parent] : d.categories.filter((c) => c !== '未分類');
+    must(Array.isArray(now) && Array.isArray(list) && list.length === now.length && new Set(list).size === now.length && list.every((c) => now.includes(c)), 'うまく並べかえられなかったよ。もう一回ためしてね');
+    if (parent) d.subs[parent] = [...list]; else d.categories = [...list, '未分類'];
+  }
   moveCat(fn) { const d = this.d; for (const x of [...d.tx.filter((t) => t.kind === 'out'), ...d.rules, ...d.recs]) x.category = fn(x.category); }
   // 小カテゴリを消すと記録は大カテゴリに残る。大カテゴリを消すと「未分類」になる
   deleteCategory({ name }) {
@@ -1528,7 +1534,7 @@ async function doPrices() {
 const L = (name) => (b) => change(() => ledger[name](b));
 const actions = {
   '/api/add': L('addManual'), '/api/update': L('update'), '/api/category': L('setCategory'), '/api/delete': L('remove'), '/api/cancel': async (b) => { await change(() => ledger.cancel(b)); await updatePrices(); }, '/api/same': L('resolveSame'),
-  '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
+  '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/sort': L('sortCategory'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
   '/api/account/save': L('saveAccount'), '/api/account/delete': L('deleteAccount'), '/api/rec/save': L('saveRec'), '/api/rec/delete': L('deleteRec'),
   '/api/fund/delete': L('deleteFund'), '/api/prices': updatePrices, '/api/funds': async () => ({ list: await fundList() }),
   '/api/extra': L('setExtra'), '/api/lent/back': L('repay'), '/api/lent/drop': L('giveUp'),
@@ -1674,7 +1680,7 @@ const query = () => new URLSearchParams({ month, q: $('q').value, category: $('f
 async function load(force) {
   if (!K.isOpen()) return;
   // 選んでる最中や入力画面を開いてる間は、画面を勝手に変えない
-  if (!force && ($('dlg').open || document.activeElement?.tagName === 'SELECT')) return;
+  if (dragging || !force && ($('dlg').open || document.activeElement?.tagName === 'SELECT')) return;
   try {
     const d = await api(`/api/summary${month ? `?month=${month}` : ''}`);
     const first = !D; D = d; month = d.month;
@@ -1771,7 +1777,7 @@ function draw() {
   if (document.activeElement !== $('buyDay')) $('buyDay').replaceChildren(...dayOpts()); $('planless').hidden = !D.planless;
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), funds = D.funds.filter((f) => !(auto && f.guess));
   $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
-  $('catset').replaceChildren(...D.categories.map((c) => (c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'))));
+  $('catset').replaceChildren(...D.categories.map((c) => { const r = c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return r; }));
   $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
@@ -1866,9 +1872,8 @@ function drawList({ count, items }) {
   $('items').replaceChildren(...items.map((t) => {
     const cat = el('td');
     if (t.kind === 'out') {
-      const sel = el('select', { ariaLabel: '分類' }, ...catOptions(t.category));
-      sel.onchange = () => { sel.blur(); act('/api/category', { id: t.id, category: sel.value }); };
-      cat.append(sel);
+      // 1件ずつに選択欄を入れると、項目が何万個にもなって重いので、押したときだけ分類の画面を出す
+      cat.append(el('button', { type: 'button', className: 'choose', ariaLabel: `${shop(t)}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', textContent: catName(t.category), onclick: () => openCats({ value: t.category, title: shop(t), done: (category) => act('/api/category', { id: t.id, category }) }) }));
       if (t.category === '未分類') cat.append(' ', el('button', { textContent: '食費にする', onclick: () => act('/api/category', { id: t.id, category: '食費' }) }));
     } else cat.textContent = t.kind === 'in' ? t.category : '振替';
     const where = t.kind === 'move' ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
@@ -1882,14 +1887,14 @@ const dlg = $('dlg'), form = $('form');
 const field = (label, input) => el('label', {}, label, input);
 const input = (value = '', props = {}) => el('input', { value, autocomplete: 'off', ...props });
 const amountInput = (v) => input(v === null || v === undefined ? '' : v.toLocaleString('ja-JP'), { inputMode: 'numeric', className: 'amt' });
-function openForm(title, fields, save, remove, extra) {
+function openForm(title, fields, save, remove, extra, after, back) { // after=保存したあとに出す画面、back=「やめる」でも after に戻る
   const err = el('p', { className: 'bad', role: 'alert' });
-  const send = async (path, data) => { try { await api(path, data); dlg.close(); $('error').hidden = true; await load(true); } catch (e) { err.textContent = e.message; } };
+  const send = async (path, data) => { try { await api(path, data); $('error').hidden = true; if (after) { await load(true); after(); return; } dlg.close(); await load(true); } catch (e) { err.textContent = e.message; } };
   form.replaceChildren(el('h2', { id: 'dt', textContent: title }), ...fields, ...(extra ? [el('button', { type: 'button', textContent: extra.label, onclick: () => confirm(extra.ask) && send(extra.path, extra.data) })] : []), err, el('div', { className: 'foot' },
     ...(remove ? [el('button', { type: 'button', className: 'del', textContent: '消す', onclick: () => confirm(remove.ask) && send(remove.path, remove.data) })] : []),
-    el('button', { type: 'button', textContent: 'やめる', onclick: () => dlg.close() }), el('button', { className: 'pri', textContent: '保存' })));
+    el('button', { type: 'button', textContent: 'やめる', onclick: () => (back ? after() : dlg.close()) }), el('button', { className: 'pri', textContent: '保存' })));
   form.onsubmit = (e) => { e.preventDefault(); send(...save()); };
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
 }
 const num = (i) => { const n = toInt(i.value); return Number.isNaN(n) ? null : n; };
 
@@ -1956,19 +1961,72 @@ function recForm(r) {
 }
 // 大カテゴリの画面。小カテゴリを足す・直す・消すのもここから
 function catForm(c) {
-  const lock = D.locked.includes(c), name = input(c, { disabled: lock });
-  const next = (fn) => () => { dlg.close(); fn(); };
-  openForm(c || '大カテゴリを追加', [field('名前', name), ...(lock ? [none('ここは計算で使うから、名前を変えたり消したりはできないよ。小カテゴリは変えられるよ。')] : []),
-    ...(c ? [el('div', { className: 'subs' }, el('b', { textContent: '小カテゴリ' }), ...D.subs[c].map((s) => el('div', { className: 'line' }, el('span', { textContent: s }), el('span', { className: 'btns' },
-      ...(D.fixedSubs.includes(`${c}/${s}`) ? [] : [el('button', { type: 'button', textContent: '直す', ariaLabel: `${s}を直す`, onclick: next(() => subForm(c, s)) })]),
-      el('button', { type: 'button', className: 'del', textContent: '消す', ariaLabel: `${s}を消す`, onclick: async () => { if (!confirm(`${s}を消す？この記録は「${c}」に残るよ。`)) return; dlg.close(); await act('/api/category/delete', { name: `${c}/${s}` }); if ($('error').hidden) catForm(c); } })))),
-      el('button', { type: 'button', textContent: '小カテゴリを追加', onclick: next(() => subForm(c)) }))] : [])],
-  () => ['/api/category/save', { old: c, name: name.value }], c && !lock && { ask: `${c}を消す？中の小カテゴリも消えて、この分類の記録は「未分類」になるよ。`, path: '/api/category/delete', data: { name: c } });
+  const lock = D.locked.includes(c), name = input(c, { disabled: lock }), box = el('div', { className: 'subs' }), list = el('div'), err = el('p', { className: 'bad', role: 'alert' });
+  // 小カテゴリは、この画面のまま足す・消す・並べかえる
+  const run = async (path, data) => { err.textContent = ''; try { await api(path, data); await load(true); } catch (e) { err.textContent = e.message; return false; } finally { draw(); } return true; };
+  const draw = () => list.replaceChildren(...(D.subs[c] || []).map((s) => {
+    const r = el('div', { className: 'line' }, el('span', { textContent: s }), el('span', { className: 'btns' },
+      ...(D.fixedSubs.includes(`${c}/${s}`) ? [] : [el('button', { type: 'button', textContent: '直す', ariaLabel: `${s}を直す`, onclick: () => subForm(c, s) })]),
+      el('button', { type: 'button', className: 'del', textContent: '消す', ariaLabel: `${s}を消す`, onclick: () => confirm(`${s}を消す？この記録は「${c}」に残るよ。`) && run('/api/category/delete', { name: `${c}/${s}` }) })));
+    r.dataset.sort = s; return r;
+  }));
+  const add = input('', { placeholder: '新しい小カテゴリ', ariaLabel: '新しい小カテゴリ', maxLength: 20 });
+  const put = async () => { if (!add.value.trim()) { add.focus(); return; } add.focus(); if (await run('/api/category/save', { parent: c, name: add.value })) add.value = ''; };
+  add.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); put(); } };
+  if (c) {
+    draw(); sortable(list, (order) => run('/api/category/sort', { parent: c, list: order }));
+    box.append(el('b', { textContent: '小カテゴリ' }), list, el('div', { className: 'addrow' }, add, el('button', { type: 'button', textContent: '追加', onclick: put })), err);
+  }
+  openForm(c || '大カテゴリを追加', [field('名前', name), ...(lock ? [none('ここは計算で使うから、名前は変えられないよ。')] : []), ...(c ? [box] : [])],
+    () => (add.value.trim() ? ['/api/category/save', { parent: c, name: add.value }] : ['/api/category/save', { old: c, name: name.value }]), c && !lock && { ask: `${c}を消す？中の小カテゴリも消えて、この分類の記録は「未分類」になるよ。`, path: '/api/category/delete', data: { name: c } }, null,
+    c ? null : () => catForm(name.value.trim())); // 足したら、そのまま小カテゴリを足せるようにする
 }
 function subForm(c, s) {
   const name = input(s);
-  openForm(s ? `${c} › ${s}` : `${c}に小カテゴリを追加`, [field('名前', name)], () => ['/api/category/save', s ? { old: `${c}/${s}`, name: name.value } : { parent: c, name: name.value }]);
+  openForm(`${c} › ${s}`, [field('名前', name)], () => ['/api/category/save', { old: `${c}/${s}`, name: name.value }], null, null, () => catForm(c), true);
 }
+// 長押しで上下に動かす。data-sort のついた行が対象で、離したら done(新しい順番) を呼ぶ
+let dragging = false;
+function sortable(box, done) {
+  let hold = 0, d = null;
+  const rows = () => [...box.children].filter((x) => x.dataset.sort);
+  const place = () => { // 指の位置に合わせて、ほかの行をよける
+    const dy = d.y - d.y0 + d.scroller.scrollTop - d.s0, mid = d.tops[d.i] + d.h / 2 + dy; d.to = d.i;
+    d.el.style.transform = `translateY(${dy}px) scale(1.02)`;
+    d.rows.forEach((r, k) => {
+      if (k === d.i) return; const c = d.tops[k] + d.hs[k] / 2, up = k > d.i && mid > c, down = k < d.i && mid < c;
+      r.style.transform = up ? `translateY(${-d.h}px)` : down ? `translateY(${d.h}px)` : ''; if (up) d.to = Math.max(d.to, k); if (down) d.to = Math.min(d.to, k);
+    });
+  };
+  const edge = () => { // 上や下のはしに来たら、画面を送る
+    if (!d) return; const low = d.scroller.tagName === 'DIALOG' ? d.scroller.getBoundingClientRect().bottom - 60 : innerHeight - 130, high = d.scroller.tagName === 'DIALOG' ? d.scroller.getBoundingClientRect().top + 60 : 110;
+    const v = d.y > low ? 7 : d.y < high ? -7 : 0; if (v) { d.scroller.scrollTop += v; place(); } d.raf = requestAnimationFrame(edge);
+  };
+  const start = (r, y, id) => {
+    const l = rows(), rect = l.map((x) => x.getBoundingClientRect()), scroller = box.closest('dialog') || document.scrollingElement, i = l.indexOf(r);
+    d = { el: r, id, y, y0: y, rows: l, i, to: i, tops: rect.map((x) => x.top), hs: rect.map((x) => x.height), h: rect[i].height, scroller, s0: scroller.scrollTop };
+    dragging = true; box.classList.add('sorting'); r.classList.add('lift'); navigator.vibrate?.(10); place(); edge();
+  };
+  const end = (ok) => {
+    clearTimeout(hold); if (!d) return; const { rows: l, i, to, el: r, raf } = d; cancelAnimationFrame(raf); d = null; dragging = false;
+    l.forEach((x) => { x.style.transform = ''; }); box.classList.remove('sorting'); r.classList.remove('lift');
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); }; box.addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => box.removeEventListener('click', stop, true), 50); // 離したときに開かないように
+    if (!ok || to === i) return; l.splice(to, 0, l.splice(i, 1)[0]);
+    box.prepend(...l); done(l.map((x) => x.dataset.sort));
+  };
+  let at = null;
+  box.addEventListener('pointerdown', (e) => {
+    const r = e.target.closest('[data-sort]'), b = e.target.closest('button'); if (!r || (b && b !== r) || e.button || !e.isPrimary || d) return;
+    at = { x: e.clientX, y: e.clientY }; clearTimeout(hold); hold = setTimeout(() => start(r, at.y, e.pointerId), 380);
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (d) { if (e.pointerId === d.id) { d.y = e.clientY; place(); } } else if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 8) { clearTimeout(hold); at = null; }
+  });
+  document.addEventListener('pointerup', () => { at = null; end(true); }); document.addEventListener('pointercancel', () => { at = null; end(false); });
+  box.addEventListener('touchmove', (e) => { if (d) e.preventDefault(); }, { passive: false }); // 動かしてる間は、画面を流さない
+  box.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-sort]')) e.preventDefault(); });
+}
+sortable($('catset'), (list) => act('/api/category/sort', { list }));
 
 // ---- 操作 ----
 async function go(v) { view = v; $('fc').value = ''; await load(true); scrollTo(0, 0); }
@@ -2018,11 +2076,11 @@ function closeCats() { // 下にすべらせてから閉じる
   const d = $('catDlg'); if (!d.open || d.classList.contains('closing')) return;
   d.classList.add('closing'); setTimeout(() => { d.close(); d.classList.remove('closing'); }, still.matches ? 0 : 230);
 }
-// 大⇔小の切りかえ。高さと中身をいっしょに動かす
+// 大⇔小の切りかえ。高さは変えたあとの形にしてから、ずれた分だけ transform で動かす(高さを動かすとかくかくするため)
 function slideCats(top) {
   const d = $('catDlg'), from = d.offsetHeight; drawCats(top); if (still.matches) return;
   const o = { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)' };
-  d.animate([{ height: `${from}px` }, { height: `${d.offsetHeight}px` }], o);
+  d.animate([{ transform: `translateY(${d.offsetHeight - from}px)` }, { transform: 'none' }], o);
   $('catTiles').animate([{ opacity: 0, transform: `translateX(${top ? 48 : -48}px)` }, { opacity: 1, transform: 'none' }], o);
 }
 function drawCats(top) {
@@ -2169,4 +2227,7 @@ document.addEventListener('visibilitychange', async () => {
   let opened = false; try { opened = await K.open('resume'); } catch (e) { console.error(e); }
   await (opened ? enter() : gate());
 })();
+// 指2本の拡大を止める(iPhoneは viewport の指定だけだと止まらないことがある)
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 })();
