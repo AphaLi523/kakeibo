@@ -463,7 +463,17 @@ class Ledger {
     for (const x of [...this.d.tx, ...this.d.recs]) { if (x.src === id) x.src = ''; if (x.dst === id) x.dst = ''; }
   }
   // 残高 = 入れた残高 + それより後の入出金
+  // 電子マネーの残高を、入れてもらわなくても記録から出す。使った記録が始まった日から足し引きする(それより前のチャージは、もう使ったかもしれないので数えない)。
+  // 残高はマイナスにならないので、途中でマイナスになる分は、始めから入っていたお金とみなす
+  payAuto(a, today) {
+    const own = this.d.tx.filter((t) => t.date <= today && flow(t, a.id)), from = own.filter((t) => t.kind !== 'move').map((t) => t.date).sort()[0];
+    if (!from) return null;
+    const days = new Map(); for (const t of own) if (t.date >= from) days.set(t.date, (days.get(t.date) || 0) + flow(t, a.id));
+    let sum = 0, low = 0; for (const d of [...days.keys()].sort()) { sum += days.get(d); low = Math.min(low, sum); }
+    return sum - low;
+  }
   balance(a, today) {
+    if (a.an_amount === null && a.type === 'pay') return this.payAuto(a, today);
     if (a.an_amount === null && a.id !== 'rakutensec') return null;
     const moved = this.d.tx.reduce((n, t) => n + (this.counted(a, t, today) || (t.extra?.[a.id] === 'on' && this.dayFor(a, t) <= today) ? flow(t, a.id) : 0), 0);
     if (a.an_amount === null) return moved > 0 ? moved + this.autoMove() : null; // 積み立てたり移したりした金額の合計+積み立てた分の値動き
@@ -959,7 +969,7 @@ class Ledger {
     // subs: 小カテゴリごと。「食費/」は小カテゴリを決めていない分
     const catsOf = (mo) => { const l = this.d.tx.filter((t) => t.kind === 'out' && t.date.startsWith(mo)); return tally(l, (t) => C.big(t.category)).map((c) => ({ ...c, subs: tally(l.filter((t) => C.big(t.category) === c.name), (t) => (t.category.includes('/') ? t.category : `${t.category}/`)) })); };
     const out = sum('out', month), income = sum('in', month);
-    const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: this.gainOf(a, today), balance: this.balance(a, today), auto: a.id === 'rakutensec' && a.an_amount === null, builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
+    const accounts = this.d.accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, date: a.an_date, gain: this.gainOf(a, today), balance: this.balance(a, today), auto: (a.id === 'rakutensec' || a.type === 'pay') && a.an_amount === null, builtin: ACCOUNTS.some((x) => x[0] === a.id) }));
     const known = accounts.filter((a) => a.type !== 'card' && a.balance !== null), hasSec = known.some((a) => a.id === 'rakutensec');
     // カードで払ったけど、まだ買っていない積立。楽天証券の残高にはもう入っている
     const wait = hasSec ? this.d.tx.filter((t) => isBuy(t) && t.date <= today && this.buyDate(t) > today) : [];
@@ -1763,7 +1773,7 @@ const plan = (a) => (a.id === 'rakutensec' && D.pending ? `うち${yen(D.pending
 const gainText = (g, cost) => `${signed(g)}${cost > 0 ? `(${g > 0 ? '+' : g < 0 ? '−' : ''}${Math.abs(g / cost * 100).toFixed(2)}%)` : ''}`;
 const gainTag = (g, cost = 0) => (g === null ? null : el('small', { className: g > 0 ? 'up' : g < 0 ? 'down' : '', textContent: gainText(g, cost) }));
 const manyInvest = () => D.accounts.filter((x) => x.type === 'invest' && x.gain !== null).length > 1;
-const accLine = (a) => line(a.name, a.balance === null ? '' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計' : '投信は今の値段で計算', plan(a)) : a.type === 'invest' ? `${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}${plan(a) && `・${plan(a)}`}` : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go', a.type === 'invest' && a.balance !== null ? gainTag(a.gain, manyInvest() ? 0 : D.invest?.cost) : null);
+const accLine = (a) => line(a.name, a.balance === null ? '' : a.auto && a.type === 'pay' ? '記録から計算' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計' : '投信は今の値段で計算', plan(a)) : a.type === 'invest' ? `${a.id === 'rakutensec' && D.fundDate ? `投信は${md(D.fundDate)}の値段` : `${md(a.date)}の数字`}${plan(a) && `・${plan(a)}`}` : `${md(a.date)}の残高から計算`, a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go', a.type === 'invest' && a.balance !== null ? gainTag(a.gain, manyInvest() ? 0 : D.invest?.cost) : null);
 
 // 証券の口座が2つ以上あるときだけ、評価損益の合計も出す
 const investLine = () => (manyInvest() ? [line('証券の評価損益の合計', '', '', null, '', gainTag(D.invest.gain, D.invest.cost))] : []);
@@ -1794,7 +1804,7 @@ function draw() {
   $('accs').replaceChildren(...wallets.map((a) => accLine(a)), head('クレジットカード'), ...cardLines());
   $('assetTotal').textContent = D.assets === null ? '—' : yen(D.assets);
   const lentNote = D.lents.length > 0 && '返してもらうお金は、返ってきたら足されるよ';
-  $('assetSub').textContent = D.assets === null ? '下の口座を押して今の残高を入れると、全体の資産が出るよ。' : small('口座の残高 − クレジットカード使用分', wallets.some((a) => a.balance === null) ? '残高を入れた口座だけで計算してるよ' : wallets.some((a) => a.auto) && '楽天証券は記録に入ってる分だけで計算してるよ', lentNote);
+  $('assetSub').textContent = D.assets === null ? '下の口座を押して今の残高を入れると、全体の資産が出るよ。' : small('口座の残高 − クレジットカード使用分', wallets.some((a) => a.balance === null) ? '残高を入れた口座だけで計算してるよ' : wallets.some((a) => a.auto && a.type === 'invest') && '楽天証券は記録に入ってる分だけで計算してるよ', lentNote);
   $('lentBox').hidden = !D.lents.length; const owed = D.lents.reduce((n, t) => n + t.owed, 0);
   $('lents').replaceChildren(...(D.lents.length > 1 ? [head('合計', owed)] : []), ...D.lents.map((t) => line(shop(t), small(md(t.date), t.who, t.owed < t.lent && `${yen(t.lent)}のうち`), yen(t.owed), () => backForm(t), 'go')));
   $('assets').replaceChildren(...[['bank', '銀行'], ['invest', '証券'], ['pay', '電子マネー'], ['cash', '現金']].flatMap(([type, name]) => {
@@ -1901,7 +1911,7 @@ function drawShop(put) {
 }
 function drawAcc(put) {
   const a = D.accounts.find((x) => x.id === page.acc), rows = []; let mo = '';
-  $('pEdit').textContent = a.balance === null || a.auto ? '残高を入れる' : '残高を直す'; $('pEdit').onclick = () => accForm(a);
+  $('pEdit').textContent = a.balance === null || (a.auto && a.type !== 'pay') ? '残高を入れる' : '残高を直す'; $('pEdit').onclick = () => accForm(a);
   if (more.items.some((t) => t.extra === 'before')) rows.push(none(`${md(a.date)}の残高より前の分は、もうその残高に入ってるとみて足してないよ。入ってなかったら、その記録の「残高に足す」を押してね。もう投信や株を買うのに使った分は、足すと二重になるよ。`));
   for (const t of more.items) {
     if (t.day.slice(0, 7) !== mo) { mo = t.day.slice(0, 7); const s = more.months[mo]; rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: `入 ${yen(s.in)}・出 ${yen(s.out)}` }))); }
@@ -1912,7 +1922,7 @@ function drawAcc(put) {
   }
   if (!rows.length) rows.push(none(`入出金はまだないよ。${['rakuten', 'yucho', 'paypay'].includes(a.id) ? '「口座・サービス」でCSVを入れると出るよ。' : ''}`));
   if (more.count > more.items.length) rows.push(el('button', { type: 'button', textContent: `もっと見る(あと${more.count - more.items.length}件)`, onclick: () => { accLimit += 100; load(true); } }));
-  put(a.name, a.balance === null ? '残高はまだ' : yen(a.balance), a.balance === null ? '' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計だよ' : `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, plan(a)) : a.type === 'invest' ? small(plan(a), a.gain !== null && `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, a.id === 'rakutensec' && '投信の値段が動いた分は、下の入出金には出ないよ') : `${md(a.date)}の残高から計算`, a.id === 'rakutensec' ? '投信の損益' : '入出金', a.id === 'rakutensec' ? [...fundRows(), ...rows] : rows);
+  put(a.name, a.balance === null ? '残高はまだ' : yen(a.balance), a.balance === null ? '' : a.auto && a.type === 'pay' ? '記録から計算。ちがったら右上で直してね' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計だよ' : `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, plan(a)) : a.type === 'invest' ? small(plan(a), a.gain !== null && `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, a.id === 'rakutensec' && '投信の値段が動いた分は、下の入出金には出ないよ') : `${md(a.date)}の残高から計算`, a.id === 'rakutensec' ? '投信の損益' : '入出金', a.id === 'rakutensec' ? [...fundRows(), ...rows] : rows);
 }
 const lentText = (t) => t.lent > 0 && `払った額${yen(t.amount)}・立て替え${yen(t.lent)}${t.owed ? '' : '(すんだよ)'}`;
 const CANCELS = { refund: 'キャンセル・返金', part: '一部キャンセルずみ', all: 'キャンセルずみ' };
@@ -1981,7 +1991,7 @@ function accForm(a) {
   const gainBox = el('div', { className: 'gain' }, field('今のプラスマイナス', sign), field('その金額(円)', gain));
   (type.onchange = () => { gainBox.hidden = (a ? a.type : type.value) !== 'invest'; })();
   openForm(a ? a.name : '口座を追加', [field('名前', name), ...(a ? [] : [field('種類', type)]), field(card ? 'まだ引き落とされてない金額(円)' : a ? '今の残高(円)' : '今の残高(円)', bal), gainBox,
-    none(`ずれたら、ここに正しい金額を入れ直してね。${a?.id === 'rakutensec' ? `楽天証券で見た今の合計を入れてね。${D.pending ? `これから買う${yen(D.pending.amount)}は自動で足すから、入れなくていいよ。` : ''}空にすると、積み立てた金額の合計を出すよ。` : '空にすると残高を出さないよ。'}口座番号や暗証番号は入れないでね。`)],
+    none(`ずれたら、ここに正しい金額を入れ直してね。${a?.id === 'rakutensec' ? `楽天証券で見た今の合計を入れてね。${D.pending ? `これから買う${yen(D.pending.amount)}は自動で足すから、入れなくていいよ。` : ''}空にすると、積み立てた金額の合計を出すよ。` : a?.type === 'pay' ? '空にすると、記録から計算するよ。' : '空にすると残高を出さないよ。'}口座番号や暗証番号は入れないでね。`)],
   () => ['/api/account/save', { id: a?.id, name: name.value, type: type.value, balance: bal.value.trim() ? toInt(bal.value) : null, gain: gainBox.hidden || !gain.value.trim() ? null : toInt(gain.value) * Number(sign.value) || 0 }],
   a && !a.builtin && { ask: `${a.name}を削除する？記録は残るよ。`, path: '/api/account/delete', data: { id: a.id } });
 }
