@@ -340,7 +340,7 @@ class Ledger {
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
     if (data.cats !== 2) this.renewCats(data);
     data.income ??= [...C.INCOME]; data.salary ??= C.INCOME[0]; // 収入の分類。salary=明細の給料を入れる分類(名前を変えたらついていく)
-    data.moves ??= []; this.bankMoves(); this.joinMoves();
+    data.moves ??= []; this.bankMoves(); this.joinMoves(); this.findBacks();
     for (const t of data.tx) if (t.kind === 'out' && !t.fixed && t.category === '未分類') t.category = this.classify(t.merchant); // お店の言葉が増えたら、まだ分かれていない分も分ける
     this.pair();
   }
@@ -348,7 +348,7 @@ class Ledger {
   transaction(fn) {
     if (this.busy) return fn();
     const before = this.dump(); this.busy = true;
-    try { const r = fn(); this.bankMoves(); this.joinMoves(); this.pair(); return r; } catch (e) { this.load(before); throw e; } finally { this.busy = false; }
+    try { const r = fn(); this.bankMoves(); this.joinMoves(); this.findBacks(); this.pair(); return r; } catch (e) { this.load(before); throw e; } finally { this.busy = false; }
   }
   // 銀行の明細に支出で入った、カードの引き落としとATMを振替に直す(使った分と二重になるため)。手で直した記録はそのまま
   bankMoves() {
@@ -864,7 +864,7 @@ class Ledger {
   addManual(b) {
     const r = this.check({ ...b, id: undefined, date: b.date || ymd(new Date()) });
     const x = this.add(r, 'manual'); if (r.kind === 'out') this.learn(r.merchant, r.category);
-    this.joinMoves(); this.pair(); return x;
+    this.joinMoves(); this.findBacks(); this.pair(); return x;
   }
   update(b) {
     const t = this.get(b.id), r = this.check({ ...b, lent: b.lent ?? t.lent, who: b.who ?? t.who }), changed = r.category !== t.category || r.merchant !== t.merchant;
@@ -875,7 +875,7 @@ class Ledger {
     const s = this.d.spots.find((x) => x.tx === t.id); // 書き込んだ買い物の記録を直したら、約定日も計算し直す
     if (s && (r.kind !== 'move' || r.dst !== 'rakutensec' || r.amount <= 0)) this.dropSpot(s);
     else if (s && (s.yen !== r.amount || s.date !== r.date || s.src !== r.src)) { Object.assign(s, { yen: r.amount, date: r.date, src: r.src }); this.d.buys = this.d.buys.filter((b) => b.tx !== `s${s.id}`); this.d.priceAt = 0; }
-    this.joinMoves(); this.pair();
+    this.joinMoves(); this.findBacks(); this.pair();
   }
   // キャンセルになった買い物の、逆の記録を足す。元の記録は残す
   cancel({ id }, now = new Date()) {
@@ -948,6 +948,18 @@ class Ledger {
   // lent=返してもらう額、who=だれから。返ってきたお金は、back に元の買い物の番号を入れた振替にして、収入に数えない
   gotBack(id) { return total(this.d.tx.filter((t) => t.back === id)); }
   owed(t) { return t.lent ? Math.max(0, t.lent - Math.round(t.lent * (this.refunds.get(t.id) || 0) / t.amount) - this.gotBack(t.id)) : 0; }
+  // 手で入れた「返ってきた分」と、だいたい同じ額の収入が両方あるか、前の記録もさかのぼって探す。勝手にまとめず聞く。
+  // 口座は見ない(手で入れたときに、ちがう口座のままのことがあるから)
+  findBacks() {
+    const d = this.d, asked = new Set(d.tx.map((t) => t.maybe_same).filter(Boolean)), pairs = [];
+    for (const b of d.tx) {
+      const o = b.back && b.ev === EV.manual && !b.maybe_same && !asked.has(b.id) && d.tx.find((t) => t.id === b.back); if (!o) continue;
+      for (const x of d.tx) if (x.kind === 'in' && !x.maybe_same && !asked.has(x.id) && x.category !== d.salary && x.date >= o.date && (x.date <= b.date || dayDiff(x.date, b.date) <= 14) && Math.abs(x.amount - b.amount) <= about(b.amount)
+        && !(x.apart || []).includes(b.id) && !(b.apart || []).includes(x.id)) pairs.push([Math.abs(x.amount - b.amount), dayDiff(x.date, b.date), x, b]);
+    }
+    const used = new Set();
+    for (const [, , x, b] of pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1])) if (!used.has(x) && !used.has(b)) { x.maybe_same = b.id; used.add(x).add(b); }
+  }
   // 返してもらった分かもしれない、もう入っている収入。買い物の日よりあとの、給料ではないもの
   gotNear(t) { return this.sorted().filter((x) => x.kind === 'in' && x.date >= t.date && x.category !== this.d.salary && x.amount <= this.owed(t) + about(this.owed(t))).slice(0, 50).map((x) => ({ id: x.id, date: x.date, merchant: x.merchant, amount: x.amount, dst: x.dst })); }
   // use=もう入っている収入を、返ってきたお金にするときの番号。0なら別のお金として足す
@@ -963,8 +975,9 @@ class Ledger {
     // 明細から先に「収入」で入っていたら、それを返ってきたお金に直す
     const same = use === 0 ? null : this.d.tx.filter((x) => x.kind === 'in' && x.ev & STATEMENT && x.dst === dst && x.amount === amount && x.date >= t.date && dayDiff(x.date, day) <= 14).sort((a, b) => dayDiff(a.date, day) - dayDiff(b.date, day))[0];
     if (same) { Object.assign(same, { kind: 'move', category: '', src: '', back: id }); return { matched: true }; }
-    this.d.tx.push({ id: this.d.nextTx++, kind: 'move', date: day, amount, merchant: `${t.who || t.merchant || '立て替え'}から返ってきた分`, category: '', fixed: 1, src: '', dst, memo: '', ev: EV.manual, maybe_same: null, back: id });
-    return { matched: false };
+    this.d.tx.push({ id: this.d.nextTx++, kind: 'move', date: day, amount, merchant: `${t.who || t.merchant || '立て替え'}から返ってきた分`, category: '', fixed: 1, src: '', dst, memo: '', ev: EV.manual, maybe_same: null, back: id,
+      ...(use === 0 && { apart: this.gotNear(t).filter((x) => Math.abs(x.amount - amount) <= about(amount)).map((x) => x.id) }) }); // 「別のお金」と答えたものは、もう聞かない
+    this.findBacks(); return { matched: false };
   }
   // 全部返ってきたけど、額が少しちがったとき。立て替えた額を、本当に返ってきた額に合わせる
   settleLent(t, diff) { t.lent = Math.min(t.amount, t.lent + diff); if (t.lent <= 0) { delete t.lent; delete t.who; } }
@@ -1936,7 +1949,7 @@ function draw() {
   const lentNote = D.lents.length > 0 && '返してもらうお金は、返ってきたら足されるよ';
   $('assetSub').textContent = D.assets === null ? '下の口座を押して今の残高を入れると、全体の資産が出るよ。' : small('口座の残高 − クレジットカード使用分', wallets.some((a) => a.balance === null) ? '残高を入れた口座だけで計算してるよ' : wallets.some((a) => a.auto && a.type === 'invest') && '楽天証券は記録に入ってる分だけで計算してるよ', lentNote);
   $('lentBox').hidden = !D.lents.length; const owed = D.lents.reduce((n, t) => n + t.owed, 0);
-  $('lents').replaceChildren(...(D.lents.length > 1 ? [head('合計', owed)] : []), ...D.lents.map((t) => line(shop(t), small(md(t.date), t.who, t.owed < t.lent && `${yen(t.lent)}のうち`), yen(t.owed), () => backForm(t), 'go')));
+  $('lents').replaceChildren(...(D.lents.length > 1 ? [head('合計', owed)] : []), ...D.lents.map((t) => line(shop(t), small(md(t.date), t.who, t.owed < t.lent && `${yen(t.lent)}のうち`, t.near.some((x) => Math.abs(x.amount - t.owed) <= Math.max(100, Math.round(t.owed / 10))) && 'もう返ってきてるかも'), yen(t.owed), () => backForm(t), 'go')));
   $('assets').replaceChildren(...[['bank', '銀行'], ['invest', '証券'], ['pay', '電子マネー'], ['cash', '現金']].flatMap(([type, name]) => {
     const l = wallets.filter((a) => a.type === type), has = l.filter((a) => a.balance !== null); if (!l.length) return [];
     return [head(name, has.length > 1 ? has.reduce((n, a) => n + a.balance, 0) : undefined), ...l.map((a) => accLine(a)), ...(type === 'invest' ? investLine() : [])];
