@@ -57,6 +57,7 @@
       <div class="qrow"><label for="amount" id="qLabel">支出</label><input id="amount" inputmode="numeric" autocomplete="off" placeholder="0"><span>円</span></div>
       <div class="qrow"><label for="quickSrc" id="qSrcLabel">払い方</label><select id="quickSrc" class="plain"></select></div>
       <div class="qrow"><span class="ql" id="qCatLabel">分類</span><button type="button" id="qCatBtn" aria-haspopup="dialog" aria-labelledby="qCatLabel qCatText"><span id="qCatIcon"></span><b id="qCatText"></b><span class="go" aria-hidden="true">›</span></button></div>
+      <div id="qSplit"></div>
       <div class="send"><p id="qMsg" role="status"></p><button class="pri" id="qSend">支出を入力する</button></div></form>
   </div>
 
@@ -72,6 +73,7 @@
 
   <div id="v-asset" class="grid" hidden>
     <section class="wide"><h2>全体の資産</h2><p id="assetTotal"></p><p id="assetSub" class="note"></p></section>
+    <section class="wide" id="lentBox" hidden><h2>返してもらうお金</h2><p class="note">割り勘などで立て替えた分だよ。返ってきたら押してね。</p><div id="lents"></div></section>
     <section class="wide"><h2>内訳</h2><div id="assets"></div></section>
   </div>
 
@@ -81,7 +83,7 @@
     <section><div class="hd"><h2>分類</h2><button id="addCat">追加</button></div><p class="note">押すと、小カテゴリを足したり、いらない分類を消したりできるよ。</p><div id="catset"></div></section>
     <section><h2>バックアップ</h2><p class="note">家計簿はこの端末の中だけにあるよ。なくしたときのために、たまに書き出してね。合言葉がないと開けない形で出るよ。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></section>
     <section class="wide"><h2>覚えたお店</h2><div id="rules"></div></section>
-    <p class="note wide">アプリの版: cc7f</p>
+    <p class="note wide">アプリの版: 0057</p>
   </div>
 </main>
 <nav class="dock" aria-label="画面">

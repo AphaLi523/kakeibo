@@ -59,3 +59,4 @@ main>[id^=v-]{animation:show .28s var(--ease)}@keyframes show{from{opacity:0;tra
 @keyframes up{from{transform:translateY(100%)}}@keyframes down{to{transform:translateY(100%)}}@keyframes dim{from{opacity:0}}@keyframes undim{to{opacity:0}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation:none!important;transition:none!important}}
 .choose{flex:none;min-height:44px;padding:4px 14px;border-color:var(--edge);background:var(--soft);font-weight:700}.sheethead h2{overflow-wrap:anywhere}
+.qrow select.plain,.qrow input{min-width:0}.qrow .amt{font-weight:700}#qSplit .note{margin:8px 0 0}#form .off{display:none}
