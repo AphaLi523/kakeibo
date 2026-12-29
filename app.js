@@ -1943,18 +1943,34 @@ function drawQuick() {
   $('qCatIcon').replaceChildren(icon(qCat.split('/')[0])); $('qCatText').textContent = qCat.replace('/', ' › '); drawDate();
 }
 // 分類を選ぶ画面。top がなければ大カテゴリ、あればその小カテゴリを並べる
+const still = matchMedia('(prefers-reduced-motion:reduce)');
+function closeCats() { // 下にすべらせてから閉じる
+  const d = $('catDlg'); if (!d.open || d.classList.contains('closing')) return;
+  d.classList.add('closing'); setTimeout(() => { d.close(); d.classList.remove('closing'); }, still.matches ? 0 : 230);
+}
+// 大⇔小の切りかえ。高さと中身をいっしょに動かす
+function slideCats(top) {
+  const d = $('catDlg'), from = d.offsetHeight; drawCats(top); if (still.matches) return;
+  const o = { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)' };
+  d.animate([{ height: `${from}px` }, { height: `${d.offsetHeight}px` }], o);
+  $('catTiles').animate([{ opacity: 0, transform: `translateX(${top ? 48 : -48}px)` }, { opacity: 1, transform: 'none' }], o);
+}
 function drawCats(top) {
-  const out = qKind === 'out', [b, s] = qCat.split('/'), pick = (c) => () => { qCat = c; $('catDlg').close(); drawQuick(); };
+  const out = qKind === 'out', [b, s] = qCat.split('/'), pick = (c) => (e) => {
+    if ($('catDlg').classList.contains('closing')) return;
+    qCat = c; document.querySelectorAll('#catTiles .tile').forEach((x) => { x.ariaPressed = String(x === e.currentTarget); }); drawQuick();
+    setTimeout(closeCats, still.matches ? 0 : 130); // 選んだ枠が見えてから閉じる
+  };
   const tile = (name, text, on, onclick) => el('button', { type: 'button', className: 'tile', ariaPressed: String(on), onclick }, icon(name), el('span', { textContent: text }));
   $('catBack').hidden = !top; $('catTitle').textContent = top || '分類を選ぶ';
   $('catTiles').replaceChildren(...(top
     ? D.subs[top].map((x) => tile(top, x, b === top && s === x, pick(`${top}/${x}`)))
-    : (out ? D.categories.filter((c) => c !== '未分類') : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => drawCats(c) : pick(c)))));
+    : (out ? D.categories.filter((c) => c !== '未分類') : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => slideCats(c) : pick(c)))));
   $('catDlg').scrollTop = 0; if ($('catDlg').open) $('catTitle').focus();
 }
 $('qCatBtn').onclick = () => { drawCats(); $('catDlg').showModal(); $('catTitle').focus(); };
-$('catBack').onclick = () => drawCats(); $('catClose').onclick = () => $('catDlg').close();
-$('catDlg').onclick = (e) => { if (e.target === $('catDlg')) $('catDlg').close(); }; // 外側を押したら閉じる
+$('catBack').onclick = () => slideCats(); $('catClose').onclick = closeCats; $('catDlg').oncancel = (e) => { e.preventDefault(); closeCats(); };
+$('catDlg').onclick = (e) => { if (e.target === $('catDlg')) closeCats(); }; // 外側を押したら閉じる
 function drawDate() {
   const v = $('date').value; if (!v) { $('dText').textContent = '日付を選んでね'; return; }
   const [y, m, d] = v.split('-').map(Number); $('dText').textContent = `${y}年${m}月${d}日(${'日月火水木金土'[new Date(y, m - 1, d).getDay()]})`;
