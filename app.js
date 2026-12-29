@@ -42,15 +42,18 @@ const OLD = ['食費', '日用品', '水道・光熱費', '通信費', '交通�
 const renew = (c) => RENEW[c] || c;
 const INCOME = ['給与・報酬', 'ポイント', 'その他の収入'];
 
+// 銀行の明細には「ト゛」「ヒ゜」のように、点が1文字ずつ離れて入っているものがある。くっつけて「ド」「ピ」にする
+const DOTS = /([ぁ-んァ-ヶｦ-ﾝ])\s*([\u3099\u309A\u309B\u309C\uFF9E\uFF9F])/g;
+const join = (s) => String(s ?? '').replace(DOTS, (_, c, d) => (c + (/[\u3099\u309B\uFF9E]/.test(d) ? '\u3099' : '\u309A')).normalize('NFKC'));
 function norm(s) {
   return String(s ?? '').normalize('NFKC').toLowerCase().replace(/[‐‑–—−]/g, '-').replace(/\s+/g, '');
 }
 // カードの明細は半角カナで、「ー」が「-」、小さい「ッ」が「ツ」になる。くらべるときだけ、そろえる
 const SMALL = { ァ: 'ア', ィ: 'イ', ゥ: 'ウ', ェ: 'エ', ォ: 'オ', ッ: 'ツ', ャ: 'ヤ', ュ: 'ユ', ョ: 'ヨ', ヮ: 'ワ' };
-const fold = (s) => norm(s).replace(/ー/g, '-').replace(/[ァィゥェォッャュョヮ]/g, (c) => SMALL[c]);
+const fold = (s) => norm(join(s)).replace(/ー/g, '-').replace(/[ァィゥェォッャュョヮ]/g, (c) => SMALL[c]);
 // 「ローソン 渋谷店」「ローソン 新宿店」を同じ店とみなすためのキー
 function shopKey(name) {
-  const n = String(name ?? '').normalize('NFKC').replace(/利用国[A-Z]{3}\s*$/, '').trim();
+  const n = join(name).normalize('NFKC').replace(/利用国[A-Z]{3}\s*$/, '').trim();
   const cut = n.replace(/[\s/・-]+[^\s/・-]*(店|支店|本店|営業所|駅前)$/u, '');
   return norm(cut.length >= 2 ? cut : n);
 }
@@ -179,7 +182,7 @@ function classify(name, rules) {
   for (const [c, tests] of WORDS) if (tests.some((t) => t(n))) return c;
   return '未分類';
 }
-module.exports = { subsOf, EATOUT, OLD, big, renew, CATEGORIES, LOCKED, INCOME, norm, fold, shopKey, classify };
+module.exports = { subsOf, EATOUT, OLD, big, renew, CATEGORIES, LOCKED, INCOME, join, norm, fold, shopKey, classify };
 };
 M['calendar'] = (module) => {
 // 投信の約定日の予測。日付は 'YYYY-MM-DD'。
@@ -301,6 +304,7 @@ class Ledger {
       const i = data.accounts.findIndex((a) => a.id === 'cash');
       data.accounts.splice(i < 0 ? data.accounts.length : i, 0, { id: 'rakutensec', name: data.accounts.some((a) => a.name === '楽天証券') ? '楽天証券(CSV)' : '楽天証券', type: 'invest', an_amount: null, an_date: null, an_id: null });
     }
+    for (const x of [...data.rules, ...(data.moves || [])]) for (const k of ['merchant', 'key', 'name']) if (x[k]) x[k] = C.join(x[k]);
     for (const t of data.tx) if (!t.fixed && isTsumitate(t)) Object.assign(t, { kind: 'move', dst: 'rakutensec', category: '' }); // 前に支出で入った分も直す(手で直した記録はそのまま)
     data.funds ??= []; data.buys ??= []; data.lots ??= []; data.buyDay ??= null; data.tsumi ??= TSUMI[0].name; data.dayUsed ??= 12; data.spots ??= []; data.nextSpot ??= 1; if (typeof data.payBank !== 'object' || !data.payBank) data.payBank = {}; // 前の版は全部のカードで1つだったので、カードごとの初めの口座から選び直す
     for (const f of data.funds) { f.from ??= data.accounts.find((a) => a.id === 'rakutensec').an_date || ymd(new Date()); f.plan ??= null; }
@@ -320,12 +324,13 @@ class Ledger {
   bankMoves() {
     const banks = new Set(this.d.accounts.filter((a) => a.type === 'bank').map((a) => a.id)), learned = new Map(this.d.moves.map((m) => [m.key, m.to]));
     for (const t of this.d.tx) {
+      const old = t.merchant, split = (t.merchant = C.join(old)) !== old; // 点が離れていたせいで、読みこむときに見分けられなかった分
       if (t.fixed || t.lent || t.cancels) continue;
       const n = String(t.merchant || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(), atm = /^カード( |$)/.test(n);
       if (atm && t.kind === 'in' && t.dst === 'yucho') Object.assign(t, { kind: 'move', src: 'cash', category: '' });
       if (t.kind !== 'out' || !banks.has(t.src) || t.amount <= 0) continue;
       const to = learned.get(C.shopKey(t.merchant)) || (atm && t.src === 'yucho' ? 'cash' : ''), m = n.replace(/ /g, '');
-      const dst = to === 'cash' ? 'cash' : /(楽天|ラクテン)カ[^ァ-ヶ]ド/.test(m) ? 'card' : /(paypay|ペイペイ|ワイジェイ|ワイジエイ|yj|yahoo!?(japan)?|ヤフー|ヤフ-)カ[^ァ-ヶ]ド/.test(m) ? 'paypaycard' : to === 'bill' ? ['card', 'paypaycard'].find((c) => this.payBank(c)?.id === t.src) || 'card' : '';
+      const dst = to === 'cash' ? 'cash' : /(楽天|ラクテン)カ[^ァ-ヶ]ド/.test(m) ? 'card' : /(paypay|ペイペイ|ワイジェイ|ワイジエイ|yj|yahoo!?(japan)?|ヤフー|ヤフ-)カ[^ァ-ヶ]ド/.test(m) ? 'paypaycard' : to === 'bill' ? ['card', 'paypaycard'].find((c) => this.payBank(c)?.id === t.src) || 'card' : split && !/デビット/.test(m) && /paypay|ペイペイ/.test(m) ? 'paypay' : '';
       if (dst) Object.assign(t, { kind: 'move', dst, category: '' });
     }
   }
@@ -983,6 +988,7 @@ module.exports = { SEC, CANCEL, Ledger, InputError, validDate, ymd };
 M['importers'] = (module) => {
 // CSVとメールから「日付・店名・金額」だけを取り出す。ほかの列はここで捨てる。
 const { validDate, ymd, SEC, CANCEL } = require('./ledger');
+const { join } = require('./classify');
 
 class FormatError extends Error {}
 
@@ -1119,8 +1125,8 @@ function readBank(body, col, bad, bank) {
     const left = c.b >= 0 ? toYen(r[c.b]) : null;
     if (left !== null) bals.push({ date, amount: left });
     if (!v) return;
-    const merchant = bankName([r[c.n], c.n2 >= 0 ? r[c.n2] : ''].filter(Boolean).join(' ')), n = merchant.toLowerCase().replace(/\s/g, '');
-    const rec = { kind: v < 0 ? 'out' : 'in', date, amount: Math.abs(v), merchant, src: v < 0 ? bank : '', dst: v < 0 ? '' : bank, externalId: [bank, date, v, n, left].join('|') };
+    const merchant = bankName([r[c.n], c.n2 >= 0 ? r[c.n2] : ''].filter(Boolean).join(' ')), raw = merchant.toLowerCase().replace(/\s/g, ''), n = join(raw);
+    const rec = { kind: v < 0 ? 'out' : 'in', date, amount: Math.abs(v), merchant, src: v < 0 ? bank : '', dst: v < 0 ? '' : bank, externalId: [bank, date, v, raw, left].join('|') }; // 照合用は前の版と同じ形のまま(変えると同じ明細が二重に入る)
     // 自分の口座どうしの移動は、支出や収入に数えない
     const other = /atm|現金|キャッシュカード/.test(n) ? 'cash' : /デビット/.test(n) ? '' : SEC.test(n) ? 'rakutensec' : /(paypay|ペイペイ)カ[ー-]ド/.test(n) ? 'paypaycard' : /paypay|ペイペイ/.test(n) ? 'paypay' : v < 0 && /(楽天|ラクテン)カ[ー-]ド/.test(n) ? 'card' : yucho && String(r[c.n]).normalize('NFKC').trim() === 'カード' ? 'cash' : ''; // ゆうちょの「カード」は、キャッシュカードでATMを使った分
     if (other) { rec.kind = 'move'; rec[v < 0 ? 'dst' : 'src'] = other; }
