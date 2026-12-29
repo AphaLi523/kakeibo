@@ -1891,8 +1891,9 @@ function openForm(title, fields, save, remove, extra, after, back) { // after=�
   const err = el('p', { className: 'bad', role: 'alert' });
   const send = async (path, data) => { try { await api(path, data); $('error').hidden = true; if (after) { await load(true); after(); return; } dlg.close(); await load(true); } catch (e) { err.textContent = e.message; } };
   form.replaceChildren(el('h2', { id: 'dt', textContent: title }), ...fields, ...(extra ? [el('button', { type: 'button', textContent: extra.label, onclick: () => confirm(extra.ask) && send(extra.path, extra.data) })] : []), err, el('div', { className: 'foot' },
-    ...(remove ? [el('button', { type: 'button', className: 'del', textContent: '消す', onclick: () => confirm(remove.ask) && send(remove.path, remove.data) })] : []),
-    el('button', { type: 'button', textContent: 'やめる', onclick: () => (back ? after() : dlg.close()) }), el('button', { className: 'pri', textContent: '保存' })));
+    el('button', { type: 'button', textContent: 'やめる', onclick: () => (back ? after() : dlg.close()) }), el('button', { className: 'pri', textContent: '保存' })),
+    // 「やめる」と押しまちがえないように、右上に置く(style.css)。並びは最後にして、開いたときに選ばれないようにする
+    ...(remove ? [el('button', { type: 'button', className: 'del drop', textContent: '削除', ariaLabel: `${title}を削除`, onclick: () => confirm(remove.ask) && send(remove.path, remove.data) })] : []));
   form.onsubmit = (e) => { e.preventDefault(); send(...save()); };
   if (!dlg.open) dlg.showModal(); dlg.scrollTop = 0;
 }
@@ -1915,7 +1916,7 @@ function txForm(t) {
   const value = () => { const n = num(amount); return back && n !== null ? -Math.abs(n) : n; };
   openForm(back ? 'キャンセル・返金を直す' : t ? '記録を直す' : '入力する', [...(back ? [] : [el('div', { className: 'seg' }, ...seg)]), field(back ? '返ってきた金額(円)' : '金額(円)', amount), field('お店・内容', name), fc, fs, fd, ...(split?.rows || []), field('日付', date), field('メモ', memo)],
     () => [t ? '/api/update' : '/api/add', { id: t?.id, kind, amount: value(), merchant: name.value, memo: memo.value, category: cat.value, src: src.value, dst: dst.value, date: date.value, ...(split && kind === 'out' && split.value()) }],
-    t && { ask: `${md(t.date)} ${t.merchant} ${yen(t.amount)} を消す？元に戻せないよ。`, path: '/api/delete', data: { id: t.id } },
+    t && { ask: `${md(t.date)} ${t.merchant} ${yen(t.amount)} を削除する？元に戻せないよ。`, path: '/api/delete', data: { id: t.id } },
     t?.canCancel && { label: 'キャンセルになった', ask: `${md(t.date)} ${t.merchant} ${yen(t.amount)} をキャンセルにする？今日の日付で、逆の記録を足すよ。`, path: '/api/cancel', data: { id: t.id } });
 }
 function accForm(a) {
@@ -1927,7 +1928,7 @@ function accForm(a) {
   openForm(a ? a.name : '口座を追加', [field('名前', name), ...(a ? [] : [field('種類', type)]), field(card ? 'まだ引き落とされてない金額(円)' : a ? '今の残高(円)' : '今の残高(円)', bal), gainBox,
     none(`ずれたら、ここに正しい金額を入れ直してね。${a?.id === 'rakutensec' ? `楽天証券で見た今の合計を入れてね。${D.pending ? `これから買う${yen(D.pending.amount)}は自動で足すから、入れなくていいよ。` : ''}空にすると、積み立てた金額の合計を出すよ。` : '空にすると残高を出さないよ。'}口座番号や暗証番号は入れないでね。`)],
   () => ['/api/account/save', { id: a?.id, name: name.value, type: type.value, balance: bal.value.trim() ? toInt(bal.value) : null, gain: gainBox.hidden || !gain.value.trim() ? null : toInt(gain.value) * Number(sign.value) || 0 }],
-  a && !a.builtin && { ask: `${a.name}を消す？記録は残るよ。`, path: '/api/account/delete', data: { id: a.id } });
+  a && !a.builtin && { ask: `${a.name}を削除する？記録は残るよ。`, path: '/api/account/delete', data: { id: a.id } });
 }
 // カード以外で好きに買った投信。買った日を入れると、約定日を予測して値段と損益を計算する
 function spotForm(s) {
@@ -1938,7 +1939,7 @@ function spotForm(s) {
   name.onchange = date.onchange = late.onchange = show; show();
   openForm(s ? '買った投信を直す' : '買った投信を書き込む', [field('投信', name), field('買った金額(円)', amount), field('買った日', date), el('label', { className: 'check' }, late, '15:30をすぎてから注文した'), field('お金の出どころ', src), say],
     () => ['/api/spot/save', { id: s?.id, name: name.value, amount: num(amount), date: date.value, late: late.checked, src: src.value }],
-    s && { ask: `${md(s.date)} ${s.name} ${yen(s.yen)} を消す？元に戻せないよ。`, path: '/api/spot/delete', data: { id: s.id } });
+    s && { ask: `${md(s.date)} ${s.name} ${yen(s.yen)} を削除する？元に戻せないよ。`, path: '/api/spot/delete', data: { id: s.id } });
 }
 async function fundForm(f) {
   $('error').hidden = true;
@@ -1950,14 +1951,14 @@ async function fundForm(f) {
   q.oninput = show; show();
   openForm(f ? f.name : '投信を追加', [...(f ? [] : [field('名前で探す', q), field('投信', sel)]), field('持ってる口数', units), field('毎月のカード積立額(円)。してなければ空', plan), none('口数は楽天証券の「保有商品」で見られるよ。カード積立の分は、買った日の値段で口数が勝手に増えるよ。ほかに買い足したり売ったりしたら、ここの口数と、「資産」の楽天証券の残高を直してね。')],
     () => ['/api/fund/save', { id: f?.id, code: sel.value, units: num(units), plan: plan.value.trim() ? toInt(plan.value) || 0 : null }],
-    f && { ask: `${f.name}を消す？値段を自動で取らなくなるよ。残高はそのまま残るよ。`, path: '/api/fund/delete', data: { id: f.id } });
+    f && { ask: `${f.name}を削除する？値段を自動で取らなくなるよ。残高はそのまま残るよ。`, path: '/api/fund/delete', data: { id: f.id } });
 }
 function recForm(r) {
   const name = input(r?.name, { placeholder: '家賃' }), amount = amountInput(r?.amount), cat = el('select', {}, ...catOptions(r?.category || (D.categories.includes('住宅') ? D.subs['住宅'].includes('家賃') ? '住宅/家賃' : '住宅' : 'その他'))), src = el('select', {}, ...accOpts(r?.src));
   const day = el('select', {}, ...options(Array.from({ length: 31 }, (_, i) => [String(i + 1), `${i + 1}日`]), String(r?.day || 27))), start = el('select', {}, ...options([['0', '今月から'], ['1', '来月から']]));
   openForm('毎月の支払い', [field('内容', name), field('金額(円)', amount), field('分類', cat), field('支払う口座', src), field('毎月何日', day), ...(r ? [] : [field('いつから', start)]), none(`31日などがない月は月末に記録するよ。${r ? '変えた内容は、次に記録する分から使うよ。' : ''}`)],
     () => ['/api/rec/save', { id: r?.id, name: name.value, amount: num(amount), category: cat.value, src: src.value, day: Number(day.value), nextMonth: start.value === '1' }],
-    r && { ask: `${r.name}を消す？もう記録した分は残るよ。`, path: '/api/rec/delete', data: { id: r.id } });
+    r && { ask: `${r.name}を削除する？もう記録した分は残るよ。`, path: '/api/rec/delete', data: { id: r.id } });
 }
 // 大カテゴリの画面。小カテゴリを足す・直す・消すのもここから
 function catForm(c) {
@@ -1967,7 +1968,7 @@ function catForm(c) {
   const draw = () => list.replaceChildren(...(D.subs[c] || []).map((s) => {
     const r = el('div', { className: 'line' }, el('span', { textContent: s }), el('span', { className: 'btns' },
       ...(D.fixedSubs.includes(`${c}/${s}`) ? [] : [el('button', { type: 'button', textContent: '直す', ariaLabel: `${s}を直す`, onclick: () => subForm(c, s) })]),
-      el('button', { type: 'button', className: 'del', textContent: '消す', ariaLabel: `${s}を消す`, onclick: () => confirm(`${s}を消す？この記録は「${c}」に残るよ。`) && run('/api/category/delete', { name: `${c}/${s}` }) })));
+      el('button', { type: 'button', className: 'del', textContent: '削除', ariaLabel: `${s}を削除`, onclick: () => confirm(`${s}を削除する？この記録は「${c}」に残るよ。`) && run('/api/category/delete', { name: `${c}/${s}` }) })));
     r.dataset.sort = s; return r;
   }));
   const add = input('', { placeholder: '新しい小カテゴリ', ariaLabel: '新しい小カテゴリ', maxLength: 20 });
@@ -1978,7 +1979,7 @@ function catForm(c) {
     box.append(el('b', { textContent: '小カテゴリ' }), list, el('div', { className: 'addrow' }, add, el('button', { type: 'button', textContent: '追加', onclick: put })), err);
   }
   openForm(c || '大カテゴリを追加', [field('名前', name), ...(lock ? [none('ここは計算で使うから、名前は変えられないよ。')] : []), ...(c ? [box] : [])],
-    () => (add.value.trim() ? ['/api/category/save', { parent: c, name: add.value }] : ['/api/category/save', { old: c, name: name.value }]), c && !lock && { ask: `${c}を消す？中の小カテゴリも消えて、この分類の記録は「未分類」になるよ。`, path: '/api/category/delete', data: { name: c } }, null,
+    () => (add.value.trim() ? ['/api/category/save', { parent: c, name: add.value }] : ['/api/category/save', { old: c, name: name.value }]), c && !lock && { ask: `${c}を削除する？中の小カテゴリも削除されて、この分類の記録は「未分類」になるよ。`, path: '/api/category/delete', data: { name: c } }, null,
     c ? null : () => catForm(name.value.trim())); // 足したら、そのまま小カテゴリを足せるようにする
 }
 function subForm(c, s) {
@@ -2187,7 +2188,7 @@ async function gate() {
 }
 $('restore').onclick = () => $('backupFile').click();
 $('backupFile').onchange = async () => { const f = $('backupFile').files[0]; $('backupFile').value = ''; if (f) { restoring = await f.text(); gate(); } };
-$('erase').onclick = async () => { if (confirm('この端末の家計簿を全部消す？バックアップがないと元に戻せないよ。')) { await K.erase(); gate(); } };
+$('erase').onclick = async () => { if (confirm('この端末の家計簿を全部削除する？バックアップがないと元に戻せないよ。')) { await K.erase(); gate(); } };
 $('backup').onclick = async () => {
   const name = `家計簿バックアップ-${D.today}.json`, file = new File([await K.backup()], name, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
