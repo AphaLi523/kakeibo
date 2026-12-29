@@ -935,7 +935,7 @@ class Ledger {
     // 全体の資産 = 口座の残高 − カードの使用分。残高を1つも入れていないうちは出さない
     const cards = this.d.accounts.filter((a) => a.type === 'card').map((a) => { const u = this.cardUse(a.id, now); return { id: a.id, name: a.name, total: u.total, next: u.bills[0]?.date || '', late: u.bills.some((b) => b.late) }; });
     return {
-      month, today, settings: s, categories: this.categories(), subs: this.d.subs, fixedSubs: C.EATOUT, locked: C.LOCKED, income: C.INCOME,
+      month, today, settings: s, categories: this.categories(), subs: this.d.subs, movesUsed: [...this.d.tx, ...this.d.recs].some((t) => (t.category || '').split('/')[0] === '現金・カード'), fixedSubs: C.EATOUT, locked: C.LOCKED, income: C.INCOME,
       total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
       food: { spent, remaining, daysLeft, perDay: daysLeft ? Math.max(0, Math.floor(remaining / daysLeft)) : null },
       unsorted: by['未分類'] || 0, unknown: this.unknown(),
@@ -1708,9 +1708,9 @@ const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts);
 // 分類は「大カテゴリ/小カテゴリ」。同じ名前の小カテゴリが2つ以上あるものは、大カテゴリも書く
 const catName = (c) => { const [b, s] = c.split('/'); return s === undefined ? b : s ? `${b} › ${s}` : `${b}(小カテゴリなし)`; };
 const subName = (c) => { const [b, s] = c.split('/'); return s === 'その他' || D.categories.includes(s) || D.categories.filter((x) => D.subs[x].includes(s)).length > 1 ? `${s}(${b})` : s; };
-// 引き出しやカードの引き落としは支出ではないので、選ぶところには出さない(もうその分類になってる記録と、しぼりこみでは出す)
+// 引き出しやカードの引き落としは支出ではないので、選ぶところには出さない。設定としぼりこみでは、その分類の記録があるときだけ出す
 const MOVES = '現金・カード', canPick = (c, value) => c !== MOVES || (value || '').split('/')[0] === c;
-const catOptions = (value) => D.categories.filter((c) => value === undefined || canPick(c, value)).map((c) => (D.subs[c].length ? el('optgroup', { label: c }, ...options([[c, c], ...D.subs[c].map((s) => [`${c}/${s}`, subName(`${c}/${s}`)])], value)) : options([[c, c]], value)[0]));
+const catOptions = (value) => D.categories.filter((c) => value === undefined ? c !== MOVES || D.movesUsed : canPick(c, value)).map((c) => (D.subs[c].length ? el('optgroup', { label: c }, ...options([[c, c], ...D.subs[c].map((s) => [`${c}/${s}`, subName(`${c}/${s}`)])], value)) : options([[c, c]], value)[0]));
 const none = (t) => el('p', { className: 'note', textContent: t });
 function bars(box, rows, click) {
   const max = Math.max(1, ...rows.map((r) => r.value));
@@ -1783,7 +1783,7 @@ function draw() {
   if (document.activeElement !== $('buyDay')) $('buyDay').replaceChildren(...dayOpts()); $('planless').hidden = !D.planless;
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), funds = D.funds.filter((f) => !(auto && f.guess));
   $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
-  $('catset').replaceChildren(...D.categories.map((c) => { const r = c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return r; }));
+  $('catset').replaceChildren(...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => { const r = c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return r; }));
   $('rules').replaceChildren(...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
@@ -2034,7 +2034,7 @@ function sortable(box, done) {
   box.addEventListener('touchmove', (e) => { if (d) e.preventDefault(); }, { passive: false }); // 動かしてる間は、画面を流さない
   box.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-sort]')) e.preventDefault(); });
 }
-sortable($('catset'), (list) => act('/api/category/sort', { list }));
+sortable($('catset'), (list) => act('/api/category/sort', { list: [...list, ...D.categories.filter((c) => c !== '未分類' && !list.includes(c))] })); // 出していない分類は後ろに
 
 // ---- 操作 ----
 async function go(v) { view = v; $('fc').value = ''; await load(true); scrollTo(0, 0); }
