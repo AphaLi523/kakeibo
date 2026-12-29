@@ -1696,7 +1696,7 @@ const query = () => new URLSearchParams({ month, q: $('q').value, category: $('f
 async function load(force) {
   if (!K.isOpen()) return;
   // 選んでる最中や入力画面を開いてる間は、画面を勝手に変えない
-  if (dragging || !force && ($('dlg').open || document.activeElement?.tagName === 'SELECT')) return;
+  if (dragging || sw?.on || !force && ($('dlg').open || document.activeElement?.tagName === 'SELECT')) return;
   try {
     const d = await api(`/api/summary${month ? `?month=${month}` : ''}`);
     const first = !D; D = d; month = d.month;
@@ -1827,7 +1827,7 @@ function drawPage() {
   const top = m.cats.find((c) => c.name === page.cat.split('/')[0]), sub = page.cat.includes('/'), cur = sub ? top?.subs.find((c) => c.name === page.cat) : top;
   const parts = !sub && top && (top.subs.length > 1 || !top.subs[0].name.endsWith('/')) ? [...top.subs.map((c) => line(c.name.split('/')[1] || '小カテゴリなし', small(`${c.count}件`, top.total > 0 && c.total > 0 && `${Math.round(c.total / top.total * 100)}%`), yen(c.total), () => open({ month: page.month, cat: c.name }), 'go')), el('h2', { textContent: '使った記録' })] : [];
   put(catName(page.cat), yen(cur?.total || 0), small(jpMonth(page.month), `${more.count}件`), parts.length ? '小カテゴリごと' : '使った記録', [...parts,
-    ...(more.count ? more.items.map((t) => line(shop(t), small(md(t.date), !sub && t.category.split('/')[1], accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t))) : [none('この分類の記録はもうないよ。')]),
+    ...(more.count ? more.items.map((t) => txSwipe(t, line(shop(t), small(md(t.date), !sub && t.category.split('/')[1], accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t)))) : [none('この分類の記録はもうないよ。')]),
     ...(more.count > more.items.length ? [none(`新しい${more.items.length}件だけ出してるよ。`)] : [])]);
 }
 function drawCard(put) {
@@ -1872,7 +1872,7 @@ function drawShop(put) {
   $('pEdit').hidden = !t0; $('pEdit').textContent = '分類を選ぶ'; $('pEdit').onclick = () => openCats({ value: t0.category, title: page.shop, done: (category) => act('/api/category', { id: t0.id, category }) });
   for (const t of more.items) {
     if (t.date.slice(0, 7) !== mo) { mo = t.date.slice(0, 7); rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: yen(more.months[mo]) }))); }
-    rows.push(line(shop(t), small(md(t.date), catName(t.category), accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t)));
+    rows.push(txSwipe(t, line(shop(t), small(md(t.date), catName(t.category), accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t))));
   }
   if (more.count > more.items.length) rows.push(none(`新しい${more.items.length}件だけ出してるよ。`));
   put(page.shop, yen(more.total), `今までに${more.count}件`, '今までの履歴', rows.length ? rows : [none('このお店の記録はもうないよ。')]);
@@ -1906,10 +1906,13 @@ function drawList({ count, items }) {
       if (t.category === '未分類') cat.append(' ', el('button', { textContent: '食費にする', onclick: () => act('/api/category', { id: t.id, category: '食費' }) }));
     } else cat.textContent = t.kind === 'in' ? t.category : '振替';
     const where = t.kind === 'move' ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
-    return el('tr', {}, el('td', { textContent: all ? t.date.replaceAll('-', '/') : md(t.date) }), el('td', { textContent: t.merchant || (t.status === '速報' ? '(お店の名前待ち)' : '—') }, ...(t.cancel ? [el('div', { className: 'note', textContent: CANCELS[t.cancel] })] : []), ...(t.lent ? [el('div', { className: 'note', textContent: `${lentText(t)}${t.who ? `・${t.who}` : ''}` })] : []), ...(t.memo ? [el('div', { className: 'note', textContent: t.memo })] : [])), cat,
-      el('td', { className: 'num', textContent: `${t.kind === 'in' ? '+' : ''}${yen(t.amount)}` }), el('td', { className: 'note', textContent: where }), el('td', { className: 'note', textContent: t.status }), el('td', {}, el('button', { textContent: '直す', onclick: () => txForm(t) })));
+    return txSwipe(t, el('tr', {}, el('td', { textContent: all ? t.date.replaceAll('-', '/') : md(t.date) }), el('td', { textContent: t.merchant || (t.status === '速報' ? '(お店の名前待ち)' : '—') }, ...(t.cancel ? [el('div', { className: 'note', textContent: CANCELS[t.cancel] })] : []), ...(t.lent ? [el('div', { className: 'note', textContent: `${lentText(t)}${t.who ? `・${t.who}` : ''}` })] : []), ...(t.memo ? [el('div', { className: 'note', textContent: t.memo })] : [])), cat,
+      el('td', { className: 'num', textContent: `${t.kind === 'in' ? '+' : ''}${yen(t.amount)}` }), el('td', { className: 'note', textContent: where }), el('td', { className: 'note', textContent: t.status }), el('td', {}, el('button', { textContent: '直す', onclick: () => txForm(t) }))));
   }));
 }
+
+const txAsk = (t) => `${md(t.date)} ${shop(t)} ${yen(t.amount)} を削除する？元に戻せないよ。`;
+const txSwipe = (t, r) => swipe(r, () => confirm(txAsk(t)) && act('/api/delete', { id: t.id })); // 記録を右にスワイプで消す
 
 // ---- 入力画面 ----
 const dlg = $('dlg'), form = $('form');
@@ -1946,7 +1949,7 @@ function txForm(t) {
   const value = () => { const n = num(amount); return back && n !== null ? -Math.abs(n) : n; };
   openForm(back ? 'キャンセル・返金を直す' : t ? '記録を直す' : '入力する', [...(back ? [] : [el('div', { className: 'seg' }, ...seg)]), field(back ? '返ってきた金額(円)' : '金額(円)', amount), field('お店・内容', name), fc, fs, fd, ...(split?.rows || []), field('日付', date), field('メモ', memo)],
     () => [t ? '/api/update' : '/api/add', { id: t?.id, kind, amount: value(), merchant: name.value, memo: memo.value, category: cat.value, src: src.value, dst: dst.value, date: date.value, ...(split && kind === 'out' && split.value()) }],
-    t && { ask: `${md(t.date)} ${t.merchant} ${yen(t.amount)} を削除する？元に戻せないよ。`, path: '/api/delete', data: { id: t.id } },
+    t && { ask: txAsk(t), path: '/api/delete', data: { id: t.id } },
     t?.canCancel && { label: 'キャンセルになった', ask: `${md(t.date)} ${t.merchant} ${yen(t.amount)} をキャンセルにする？今日の日付で、逆の記録を足すよ。`, path: '/api/cancel', data: { id: t.id } });
 }
 function accForm(a) {

@@ -69,3 +69,4 @@ html,body,dialog{touch-action:pan-x pan-y}button,select,input,label{touch-action
 .swipe{position:relative;touch-action:pan-y}.swipe *{touch-action:pan-y}#catset,.subs>div:not(.addrow){overflow-x:clip}
 .swiping::before{content:'削除';position:absolute;top:0;bottom:0;right:100%;width:100vw;display:flex;align-items:center;justify-content:flex-end;padding-right:18px;box-sizing:border-box;background:#d98b8b;color:#fff;font-weight:700}.far::before{background:#c0302b}.home{transition:transform .25s var(--ease)}
 .peek{flex:1;min-width:0;display:grid;gap:2px;text-align:left;background:none;border:0;padding:6px 0;overflow-wrap:anywhere}.peek small{color:var(--sub);font-weight:400}
+#pItems{overflow-x:clip}@media(max-width:760px){#v-list .scroll{overflow-x:clip}}
