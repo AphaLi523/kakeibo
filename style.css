@@ -65,3 +65,4 @@ main>[id^=v-]{animation:show .28s var(--ease)}@keyframes show{from{opacity:0;tra
 #qSplit>*{animation:fade .25s}@keyframes fade{from{opacity:0}}td .choose{min-height:38px;padding:2px 10px;white-space:nowrap}
 html,body,dialog{touch-action:pan-x pan-y}button,select,input,label{touch-action:pan-x pan-y}
 .drop{position:absolute;top:14px;right:16px}#form:has(.drop) h2{padding-right:76px}
+#dt:focus{outline:none}
