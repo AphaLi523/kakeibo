@@ -95,3 +95,12 @@ summary{display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;-
 #form .foot{position:sticky;bottom:-20px;z-index:1;margin:0 -20px -20px;padding:12px 20px max(16px,env(safe-area-inset-bottom));background:var(--bg);border-radius:0 0 14px 14px}#form .foot button{min-height:48px}
 .help+.help{margin-top:0}
 @media(max-width:350px){#trio dd{font-size:15px}.pill.wide button{padding-inline:4px}.find{grid-template-columns:1fr 96px}}
+
+/* 円グラフ。色は、となり合っても見分けられる組だけにしてある(icons.js の slots) */
+.s0{--c:light-dark(#8b95a0,#6d7884)}.s1{--c:light-dark(#257de0,#338ced)}.s2{--c:light-dark(#f47230,#e76624)}.s3{--c:light-dark(#00b894,#00a888)}.s4{--c:light-dark(#f2a600,#d28e05);--on:#0b0b0b}.s5{--c:light-dark(#ee7fac,#e24d8b)}.s6{--c:light-dark(#008a17,#0aac23)}.s7{--c:light-dark(#6a4ce2,#9887ef)}.s8{--c:light-dark(#ec4647,#eb6263)}
+#pie{position:relative;width:min(260px,76vw);margin:4px auto 12px;animation:pop .45s var(--ease)}#pie>svg{display:block;width:100%;overflow:visible}@keyframes pop{from{opacity:0;transform:scale(.88)}}
+.arc{fill:none;stroke:var(--c);stroke-width:36;cursor:pointer;pointer-events:stroke;transition:opacity .25s}.arc.dim{opacity:.28}
+.mark,.dot-ic svg{fill:none;stroke:var(--on,#fff);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#pieMid{position:absolute;inset:24%;display:grid;align-content:center;justify-items:center;text-align:center;line-height:1.35;pointer-events:none}#pieMid b{font-size:19px;white-space:nowrap}#pieMid small{color:var(--sub);font-size:12px;overflow-wrap:anywhere}
+#cats .line>span:nth-child(2){flex:1;font-weight:700}#cats .line small{font-weight:400;font-size:13px}.line>.dot-ic{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--c)}.dot-ic svg{width:22px;height:22px}
+#fc{display:flex;align-items:center;gap:4px;padding:6px 10px;text-align:left}#fc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#fc::after{content:"›";color:var(--sub);transform:rotate(90deg)}#fc.on{border-color:var(--mark);font-weight:700}

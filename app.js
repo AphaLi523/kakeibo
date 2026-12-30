@@ -1837,7 +1837,7 @@ window.kakeibo = {
 require('./main');
 })();
 (() => {
-const { icon } = (() => { const module = {};
+const { icon, slots } = (() => { const module = {};
 // 分類のアイコン(24×24の線画)と色。名前がないものはハート
 const I = {
   食費: ['#e8842b', 'M7 3v18M4.5 3v4.5a2.5 2.5 0 0 0 5 0V3M17 21V3c-2 1.5-3 4-3 8h3'],
@@ -1862,6 +1862,8 @@ const I = {
   '給与・報酬': ['#3fa34d', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 7.500l3 4.500 3-4.500M12 12v5M9.500 12.500h5M9.500 15h5'],
   ポイント: ['#c99a1a', 'M12 3l2.700 5.800 6.300.800-4.600 4.300 1.200 6.300L12 17l-5.600 3.200 1.200-6.300L3 9.600l6.300-.800z'],
 };
+I.すべて = ['#56616c', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'];
+I.未分類 = ['#6b7580', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.500 9.700a2.500 2.500 0 1 1 3.700 2.200c-.800.500-1.200 1-1.200 1.900M12 16.800h.01'];
 I.その他の収入 = I.その他;
 const HEART = ['#e0559a', 'M12 20.500S3.500 15.500 3.500 9.300A4.500 4.500 0 0 1 12 7.300a4.500 4.500 0 0 1 8.500 2c0 6.200-8.500 11.200-8.500 11.200z'];
 function icon(name) {
@@ -1869,13 +1871,27 @@ function icon(name) {
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('stroke', color); p.setAttribute('d', d); svg.append(p);
   return svg;
 }
-module.exports = { icon };
+// 円グラフの色(1〜8)。分類のアイコンに近い色を先に選ぶ。CLASH=となり合うと見分けにくい組なので、ならべない
+const NEAR = { '#3557c2': 1, '#2c7fd6': 1, '#e8842b': 2, '#1f968c': 3, '#c99a1a': 4, '#a5673f': 4, '#e0559a': 5, '#3fa34d': 6, '#5b8c2a': 6, '#8a56d8': 7, '#dc4437': 8 };
+const CLASH = new Set(['17', '24', '25', '26', '28', '35', '36', '46', '48', '58', '68']), clash = (a, b) => CLASH.has(a < b ? `${a}${b}` : `${b}${a}`);
+// names=大きい順(8つまで)、ring=最後と最初もとなり合う
+function slots(names, ring = true) {
+  const put = (got) => {
+    if (got.length === names.length) return ring && got.length > 1 && clash(got[0], got.at(-1)) ? null : got;
+    const name = names[got.length], like = NEAR[(Object.hasOwn(I, name) ? I[name] : HEART)[0]];
+    for (const c of [like, 1, 2, 3, 4, 5, 6, 7, 8]) if (c && !got.includes(c) && !(got.length && clash(got.at(-1), c))) { const r = put([...got, c]); if (r) return r; }
+    return null;
+  };
+  return put([]) || names.map((_, i) => i + 1);
+}
+module.exports = { icon, slots };
 return module.exports; })();
 const $ = (id) => document.getElementById(id);
 const yen = (n) => `${n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('ja-JP')}円`;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const toInt = (s) => { const t = String(s).normalize('NFKC').replace(/[,\s円¥]/g, ''); return /^-?\d+$/.test(t) ? Number(t) : NaN; };
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
+let only = ''; // 収支の記録を、どの分類にしぼっているか
 let month = '', D = null, view = 'home', last = '';
 // 別の画面。{ acc: 口座 } / { acc, fund: 投信 } / { card: カード } / { month } / { month, cat }。more=その画面に出す記録
 let page = {}, accLimit = 50, more = null;
@@ -1887,7 +1903,7 @@ async function act(path, data) {
   $('error').hidden = true;
   try { const v = await api(path, data); await load(true); return v; } catch (e) { fail(e); return null; }
 }
-const query = () => new URLSearchParams({ month, q: $('q').value, category: $('fc').value, noBill: 1 });
+const query = () => new URLSearchParams({ month, q: $('q').value, category: only, noBill: 1 });
 async function load(force) {
   if (!K.isOpen()) return;
   // 選んでる最中や入力画面を開いてる間は、画面を勝手に変えない
@@ -1919,7 +1935,7 @@ const subName = (c) => { const [b, s] = c.split('/'); return s === 'その他' |
 const moveOf = (t) => (t.kind === 'out' && t.amount > 0 && !t.lent && ['bank', 'pay'].includes(D.accounts.find((a) => a.id === t.src)?.type) ? { id: t.id, src: t.src } : null); // 振替にできる記録
 const moveName = (to) => (to === 'bill' ? 'カードの引き落とし' : to === 'cash' ? '現金の引き出し' : `${accName(to)}へ`);
 const MOVES = '現金・カード', canPick = (c, value) => c !== MOVES || (value || '').split('/')[0] === c;
-const catOptions = (value) => D.categories.filter((c) => value === undefined ? c !== MOVES || D.movesUsed : canPick(c, value)).map((c) => (D.subs[c].length ? el('optgroup', { label: c }, ...options([[c, c], ...D.subs[c].map((s) => [`${c}/${s}`, subName(`${c}/${s}`)])], value)) : options([[c, c]], value)[0]));
+const catOptions = (value) => D.categories.filter((c) => canPick(c, value)).map((c) => (D.subs[c].length ? el('optgroup', { label: c }, ...options([[c, c], ...D.subs[c].map((s) => [`${c}/${s}`, subName(`${c}/${s}`)])], value)) : options([[c, c]], value)[0]));
 const none = (t) => el('p', { className: 'note', textContent: t });
 function bars(box, rows, click) {
   const max = Math.max(1, ...rows.map((r) => r.value));
@@ -1962,7 +1978,7 @@ function draw() {
   $('trio').replaceChildren(...[['使ったお金', yen(D.total)], ['収入', yen(D.incomeTotal)], ['収支', `${D.net > 0 ? '+' : ''}${yen(D.net)}`],
     ].map(([a, b]) => el('div', {}, el('dt', { textContent: a }), el('dd', { textContent: b }))));
   $('diff').hidden = !D.previous; $('diff').textContent = `${now ? '先月の同じ日まで' : '前の月'}より${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`;
-  bars($('cats'), D.byCategory.map((c) => ({ name: c.name, value: c.total })), (n) => open({ month, cat: n }));
+  drawPie();
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
   const cardLines = () => D.cards.map((c) => line(c.name, c.next ? (c.late ? '銀行の残高が古いよ、押して見てね' : `次の引き落としは${md(c.next)}ごろ`) : '', yen(-c.total || 0), () => open({ card: c.id }), 'go'));
   const head = (name, sum) => el('p', { className: 'mhead' }, el('b', { textContent: name }), ...(sum === undefined ? [] : [el('span', { textContent: yen(sum) })])), wallets = D.accounts.filter((a) => a.type !== 'card');
@@ -1979,7 +1995,6 @@ function draw() {
   }), head('クレジットカード使用分', D.cards.length > 1 ? -D.cards.reduce((n, c) => n + c.total, 0) || 0 : undefined), ...cardLines());
 
   drawQuick();
-  keep($('fc'), [...options([['', 'すべて']]), ...catOptions(), ...options([['@in', '収入'], ['@move', '振替']])]);
   $('shopBox').hidden = view !== 'flow' || !D.unknown.length;
   $('shops').replaceChildren(...D.unknown.slice(0, 5).map((s) => { const sel = el('button', { type: 'button', className: 'choose', ariaLabel: `${s.name}の分類を選ぶ`, ariaHasPopup: 'dialog', textContent: '選んでね ›', onclick: () => openCats({ title: s.name, move: s.from && { id: s.bank, src: s.from }, done: (category) => act('/api/category', { id: s.id, category }) }) });
     return el('div', { className: 'line' }, el('button', { type: 'button', className: 'peek', ariaLabel: `${s.name}の履歴を見る`, onclick: () => open({ shop: s.name }) }, el('span', { textContent: s.name }), el('small', { textContent: `${s.count}件・${yen(s.total)} ›` })), sel); }), ...(D.unknown.length > 5 ? [none(`あと${D.unknown.length - 5}つのお店は、上のを選ぶと出てくるよ。`)] : []));
@@ -2000,10 +2015,41 @@ function draw() {
   $('rules').replaceChildren(...D.moves.map((m) => el('div', { className: 'line' }, el('span', { textContent: `${m.name} → ${moveName(m.to)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/move/forget', { key: m.key }) }))), ...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : D.moves.length ? [] : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
+// 使ったお金を大カテゴリごとに円グラフで。大きい6つに色をつけて、残りは灰色の「ほか」にまとめる。押すと、まん中にその分が出る
+let slice = '';
+function drawPie() {
+  const list = D.months.at(-1).cats, plus = list.filter((c) => c.total > 0), sum = plus.reduce((n, c) => n + c.total, 0), top = plus.slice(0, 6), rest = plus.slice(6);
+  const color = slots(top.map((c) => c.name), !rest.length), parts = [...top.map((c, i) => ({ ...c, cls: `s${color[i]}` })), ...(rest.length ? [{ name: 'ほか', total: rest.reduce((n, c) => n + c.total, 0), cls: 's0', rest: true }] : [])];
+  const pct = (n) => (sum && n > 0 ? (n / sum < 0.01 ? '1%未満' : `${Math.round(n / sum * 100)}%`) : ''), ns = 'http://www.w3.org/2000/svg', svgEl = (tag, o, ...kids) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(o)) e.setAttribute(k, v); e.append(...kids); return e; };
+  $('pieBox').hidden = !sum; if (!parts.some((p) => p.name === slice)) slice = '';
+  if (sum) {
+    let at = 0; const gap = parts.length > 1 ? 0.5 : 0, arcs = [], marks = [];
+    for (const p of parts) {
+      const w = p.total / sum * 100, a = (at + w / 2) / 50 * Math.PI, c = svgEl('circle', { class: `arc ${p.cls}`, cx: 100, cy: 100, r: 76, pathLength: 100, 'stroke-dasharray': `${Math.max(0.3, w - gap)} 100`, 'stroke-dashoffset': -at, transform: 'rotate(-90 100 100)' });
+      c.dataset.name = p.name; c.onclick = () => { slice = slice === p.name ? '' : p.name; show(); }; arcs.push(c); at += w;
+      if (w >= 7 && !p.rest) { const i = icon(p.name); i.removeAttribute('stroke'); for (const [k, v] of Object.entries({ class: `mark ${p.cls}`, x: 100 + 76 * Math.sin(a) - 11, y: 100 - 76 * Math.cos(a) - 11, width: 22, height: 22 })) i.setAttribute(k, v); marks.push(i); }
+    }
+    const show = () => {
+      const p = parts.find((x) => x.name === slice); for (const c of arcs) c.classList.toggle('dim', Boolean(p) && c.dataset.name !== slice);
+      $('pieMid').replaceChildren(el('small', { textContent: p ? p.name : '使ったお金' }), el('b', { textContent: yen(p ? p.total : D.total) }), ...(p ? [el('small', { textContent: pct(p.total) })] : []));
+    };
+    $('pie').replaceChildren(svgEl('svg', { viewBox: '0 0 200 200', role: 'img', 'aria-label': `使ったお金の内わけ。${parts.map((p) => `${p.name} ${pct(p.total)}`).join('、')}` }, ...arcs, ...marks), $('pieMid')); show();
+  }
+  $('cats').replaceChildren(...(list.length ? list.map((c) => {
+    const i = icon(c.name), r = line(c.name, small(pct(c.total), `${c.count}件`), yen(c.total), () => open({ month, cat: c.name }), 'go'); i.removeAttribute('stroke');
+    r.prepend(el('span', { className: `dot-ic ${parts.find((p) => p.name === c.name)?.cls || 's0'}` }, i)); return r;
+  }) : [none('まだ何も入ってないよ。')]));
+}
+// 記録のしぼりこみ。大カテゴリだけでも、小カテゴリまででも選べる
+const NAMES = { '': 'すべて', '@in': '収入', '@move': '振替' };
+function drawOnly() {
+  const [b, s] = only.split('/'); if (!(only in NAMES) && !(D.categories.includes(b) && (s === undefined || D.subs[b].includes(s)))) { only = ''; load(true); } // 消したり名前を変えたりした分類
+  const name = NAMES[only] ?? catName(only); $('fc').replaceChildren(el('span', { textContent: NAMES[only] ?? (s || b) })); $('fc').ariaLabel = `分類でしぼる。今は${name}`; $('fc').classList.toggle('on', Boolean(only));
+}
 let told = false; // 積立の知らせで、1回だけ開いておく
 // 収支の中の切りかえ(記録・分類・月ごと)
 let flow = 'list';
-function drawFlow() { for (const b of $('flowTabs').children) { const on = b.dataset.flow === flow; b.ariaPressed = String(on); $(`f-${b.dataset.flow}`).hidden = !on; b.onclick = () => { flow = b.dataset.flow; drawFlow(); }; } }
+function drawFlow() { for (const b of $('flowTabs').children) { const on = b.dataset.flow === flow; b.ariaPressed = String(on); $(`f-${b.dataset.flow}`).hidden = !on; b.onclick = () => { flow = b.dataset.flow; drawFlow(); }; } drawOnly(); }
 // 画面を切りかえる。iPhoneの「戻る」の動きでも帰れるように、ブラウザの履歴に1つずつ足す(y=戻ったときの位置)
 async function open(to) {
   to.from = view === 'page' ? page.from : view; page = to; // from: 戻ったときに出す画面
@@ -2101,7 +2147,7 @@ const lentText = (t) => t.lent > 0 && `払った額${yen(t.amount)}・立て替�
 const CANCELS = { refund: 'キャンセル・返金', part: '一部キャンセルずみ', all: 'キャンセルずみ' };
 function drawList({ count, items }) {
   const all = Boolean($('q').value.trim());
-  $('count').textContent = all || $('fc').value || count > items.length ? `${all ? '全部の月から' : ''}${count}件${count > items.length ? `(新しい${items.length}件を表示)` : ''}` : '';
+  $('count').textContent = all || only || count > items.length ? `${only ? `${NAMES[only] ?? catName(only)}・` : ''}${all ? '全部の月から' : ''}${count}件${count > items.length ? `(新しい${items.length}件を表示)` : ''}` : '';
   $('empty').hidden = count > 0;
   let day = '';
   $('items').replaceChildren(...items.flatMap((t) => {
@@ -2303,7 +2349,7 @@ sortable($('inset'), (list) => act('/api/income/sort', { list }));
 sortable($('catset'), (list) => act('/api/category/sort', { list: [...list, ...D.categories.filter((c) => c !== '未分類' && !list.includes(c))] })); // 出していない分類は後ろに
 
 // ---- 操作 ----
-async function go(v) { view = v; $('fc').value = ''; await load(true); scrollTo(0, 0); }
+async function go(v) { view = v; only = ''; await load(true); scrollTo(0, 0); }
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { $('q').value = ''; go(b.dataset.view); }; });
 // 割り勘。人数を選ぶと、返してもらう分を計算する(割り切れない分は自分がもつ)。row(名前, 部品)=1行の作り方
 function makeSplit(amount, row, t) {
@@ -2378,10 +2424,16 @@ function drawCats(top) {
   $('catBack').hidden = !top; $('catTitle').textContent = top === '@move' ? 'どこへ移した？' : top || ask.title || '分類を選ぶ';
   // 銀行や電子マネーから出たお金は、支出に数えない振替としても選べる
   const { move } = ask, moves = () => [...(D.accounts.find((a) => a.id === move.src)?.type === 'bank' ? ['bill'] : []), ...D.accounts.filter((a) => a.type !== 'card' && a.id !== move.src).map((a) => a.id)].map((to) => tile(MOVES, moveName(to), false, (e) => { ask.done &&= () => act('/api/move', { id: move.id, to }); pick('')(e); }));
-  $('catTiles').replaceChildren(...(top === '@move' ? moves() : top
+  if (ask.find) { // しぼりこみ用。大カテゴリを選ぶと、小カテゴリの前に「(大カテゴリ)すべて」も出す
+    return showTiles(top ? [tile(top, `${top}すべて`, ask.value === top, pick(top)), ...D.subs[top].map((x) => tile(top, x, ask.value === `${top}/${x}`, pick(`${top}/${x}`)))]
+      : [tile('すべて', 'すべて', !ask.value, pick('')), ...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => tile(c, c, c === b, D.subs[c].length ? () => slideCats(c) : pick(c))), tile('給与・報酬', '収入', ask.value === '@in', pick('@in')), tile(MOVES, '振替', ask.value === '@move', pick('@move'))]);
+  }
+  showTiles([...(top === '@move' ? moves() : top
     ? D.subs[top].map((x) => tile(top, x, b === top && s === x, pick(`${top}/${x}`)))
-    : (out ? D.categories.filter((c) => c !== '未分類' && canPick(c, ask.value)) : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => slideCats(c) : pick(c)))), ...(!top && move ? [tile(MOVES, '振替', false, () => slideCats('@move'))] : []));
-  $('catDlg').scrollTop = 0; if ($('catDlg').open) $('catTitle').focus();
+    : (out ? D.categories.filter((c) => c !== '未分類' && canPick(c, ask.value)) : D.income).map((c) => tile(c, c, c === b, out && D.subs[c].length ? () => slideCats(c) : pick(c)))), ...(!top && move ? [tile(MOVES, '振替', false, () => slideCats('@move'))] : [])]);
+}
+function showTiles(list) {
+  $('catTiles').replaceChildren(...list); $('catDlg').scrollTop = 0; if ($('catDlg').open) $('catTitle').focus();
 }
 // 調べてもらう用。金額・日付と、振込の相手の名前は入れない
 const copyNames = () => D.unknown.map((s) => s.name).filter((n) => !/振込|送金|フリコミ|ソウキン|振替/.test(n.normalize('NFKC')));
@@ -2418,7 +2470,7 @@ $('settings').onsubmit = async (e) => {
 };
 const move = (n) => { const [y, m] = month.split('-').map(Number), d = new Date(y, m - 1 + n, 1); month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; load(true); };
 $('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
-let timer; $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 200); }; $('fc').onchange = () => load(true);
+let timer; $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 200); }; $('fc').onclick = () => openCats({ find: true, value: only, title: 'どの分類を見る？', done: (c) => { only = c; load(true); } });
 $('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('buyDay').onchange = () => setDay($('buyDay'));
 $('addFund').onclick = () => fundForm(); $('addRec').onclick = () => recForm(); $('addCat').onclick = () => catForm(); $('addIn').onclick = () => inForm();
 $('pick').onclick = () => $('file').click();
