@@ -284,6 +284,8 @@ const SEC = /楽天証券|ラクテンシ[ヨョ]ウケン/;
 const NEAR = 14; // 同じお金か聞くのは、日付の差がこの日数まで。これより離れた分は、本人が選んだときだけまとめる
 const LATE = 31; // 割り勘の買い物からこの日数までに、ぴったり同じ額が明細に入ってきたら、返ってきた分とみなす
 const about = (n) => Math.max(100, Math.round(n / 10)); // 「だいたい同じ額」とみなす差(1割か100円)
+// だれからの入金かわからない名前。ちがう相手がまざるので、分類を覚えて広げない
+const NAMELESS = /^(振込|振替|振込入金|入金|預入|お預入れ|受取|受け取り|受け取った金額|送金|送金受取|通帳|カード)$/;
 const REST = 'その他の収入'; // 分けていない収入が入るところ。名前は変えられない
 const isTsumitate = (t) => t.kind === 'out' && t.src === 'card' && SEC.test(String(t.merchant).normalize('NFKC'));
 
@@ -342,6 +344,9 @@ class Ledger {
     this.d = data; this.seen = new Set(data.seen); this.mails = new Set(data.mails);
     if (data.cats !== 2) this.renewCats(data);
     data.income ??= [...C.INCOME]; data.salary ??= C.INCOME[0]; // 収入の分類。salary=明細の給料を入れる分類(名前を変えたらついていく)
+    if (!data.inRules) { // 前の版で直してあった収入の分類も覚えて、まだ分けていない同じ相手の分に使う
+      data.inRules = []; for (const t of [...data.tx]) if (t.kind === 'in' && t.fixed && t.category !== REST && data.income.includes(t.category)) this.learnIn(t.merchant, t.category);
+    }
     data.moves ??= []; this.bankMoves(); this.joinMoves(); this.findBacks();
     for (const t of data.tx) if (t.kind === 'out' && !t.fixed && t.category === '未分類') t.category = this.classify(t.merchant); // お店の言葉が増えたら、まだ分かれていない分も分ける
     this.pair();
@@ -493,6 +498,7 @@ class Ledger {
     must(d.income.includes(old) && old !== REST, 'この分類は変えられないよ');
     d.income[d.income.indexOf(old)] = n; if (d.salary === old) d.salary = n;
     for (const t of d.tx) if (t.kind === 'in' && t.category === old) t.category = n;
+    for (const r of d.inRules) if (r.category === old) r.category = n;
   }
   sortIncome({ list }) {
     const now = this.d.income; must(Array.isArray(list) && list.length === now.length && new Set(list).size === now.length && list.every((c) => now.includes(c)), 'うまく並べかえられなかったよ。もう一回ためしてね');
@@ -500,14 +506,21 @@ class Ledger {
   }
   deleteIncome({ name }) {
     const d = this.d; must(d.income.includes(name) && name !== REST, 'この分類は消せないよ');
-    d.income = d.income.filter((c) => c !== name); if (d.salary === name) d.salary = REST;
+    d.income = d.income.filter((c) => c !== name); if (d.salary === name) d.salary = REST; d.inRules = d.inRules.filter((r) => r.category !== name);
     for (const t of d.tx) if (t.kind === 'in' && t.category === name) t.category = REST;
   }
-  // 明細から入った収入の分類。給料 → 前に同じ名前で直した分類 → その他の収入
+  // 明細から入った収入の分類。前に同じ名前で直した分類 → 給料 → その他の収入
   incomeOf(r) {
-    const d = this.d, key = C.shopKey(r.merchant), c = r.category === C.INCOME[0] ? d.salary : r.category; if (d.income.includes(c)) return c;
-    return (key && [...d.tx].reverse().find((t) => t.kind === 'in' && t.fixed && d.income.includes(t.category) && C.shopKey(t.merchant) === key)?.category) || REST;
+    const d = this.d, key = C.shopKey(r.merchant), c = r.category === C.INCOME[0] ? d.salary : r.category, rule = d.inRules.find((x) => x.merchant === key);
+    return rule ? rule.category : d.income.includes(c) ? c : REST;
   }
+  // 直した収入の分類を覚えて、同じ相手からの今までの分にも使う。old=直す前の分類(同じ分類だったものは、手で選んであっても一緒に変える)
+  learnIn(name, category, old = null) {
+    const d = this.d, key = C.shopKey(name); if (!key || NAMELESS.test(key)) return;
+    this.forgetIn({ merchant: key }); d.inRules.push({ merchant: key, name, category });
+    for (const t of d.tx) if (t.kind === 'in' && C.shopKey(t.merchant) === key && (!t.fixed || t.category === old)) t.category = category;
+  }
+  forgetIn({ merchant }) { this.d.inRules = this.d.inRules.filter((r) => r.merchant !== merchant); }
   sortCategory({ parent, list }) {
     const d = this.d, now = parent ? d.subs[parent] : d.categories.filter((c) => c !== '未分類');
     must(Array.isArray(now) && Array.isArray(list) && list.length === now.length && new Set(list).size === now.length && list.every((c) => now.includes(c)), 'うまく並べかえられなかったよ。もう一回ためしてね');
@@ -866,15 +879,15 @@ class Ledger {
   }
   addManual(b) {
     const r = this.check({ ...b, id: undefined, date: b.date || ymd(new Date()) });
-    const x = this.add(r, 'manual'); if (r.kind === 'out') this.learn(r.merchant, r.category);
+    const x = this.add(r, 'manual'); if (r.kind === 'out') this.learn(r.merchant, r.category); else if (r.kind === 'in' && r.category !== REST) this.learnIn(r.merchant, r.category);
     this.joinMoves(); this.findBacks(); this.pair(); return x;
   }
   update(b) {
-    const t = this.get(b.id), r = this.check({ ...b, lent: b.lent ?? t.lent, who: b.who ?? t.who }), changed = r.category !== t.category || r.merchant !== t.merchant;
+    const t = this.get(b.id), r = this.check({ ...b, lent: b.lent ?? t.lent, who: b.who ?? t.who }), changed = r.category !== t.category || r.merchant !== t.merchant, was = t.kind === 'in' && r.category !== t.category ? t.category : null;
     if (r.amount !== t.amount || r.date !== t.date || r.kind !== t.kind || r.src !== t.src || r.dst !== t.dst) { this.d.buys = this.d.buys.filter((x) => x.tx !== t.id); this.d.priceAt = 0; }
     must(r.lent >= this.gotBack(t.id), 'もう返してもらった分より少なくはできないよ');
     Object.assign(t, r, { fixed: 1 }); if (!r.lent) { delete t.lent; delete t.who; } if (t.back && (r.kind !== 'move' || r.src)) delete t.back;
-    if (r.kind === 'out' && changed) this.learn(r.merchant, r.category);
+    if (r.kind === 'out' && changed) this.learn(r.merchant, r.category); if (r.kind === 'in' && was !== null) this.learnIn(r.merchant, r.category, was);
     const s = this.d.spots.find((x) => x.tx === t.id); // 書き込んだ買い物の記録を直したら、約定日も計算し直す
     if (s && (r.kind !== 'move' || r.dst !== 'rakutensec' || r.amount <= 0)) this.dropSpot(s);
     else if (s && (s.yen !== r.amount || s.date !== r.date || s.src !== r.src)) { Object.assign(s, { yen: r.amount, date: r.date, src: r.src }); this.d.buys = this.d.buys.filter((b) => b.tx !== `s${s.id}`); this.d.priceAt = 0; }
@@ -955,7 +968,7 @@ class Ledger {
   // 分類を選んである収入は、本人が決めたものなのでさわらない
   autoBacks() {
     const d = this.d, asked = new Set(d.tx.map((t) => t.maybe_same).filter(Boolean)), by = new Map(d.tx.map((t) => [t.id, t]));
-    let free = d.tx.filter((x) => x.kind === 'in' && x.ev & STATEMENT && x.dst && x.category === REST && !asked.has(x.id)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+    let free = d.tx.filter((x) => x.kind === 'in' && x.ev & STATEMENT && x.dst && (x.category === REST || (!x.fixed && x.category !== d.salary)) && !asked.has(x.id)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
     if (!free.length) return;
     this.pair(); // 返金の分を先に計算しておく
     const no = (x, id) => (x.apart || []).includes(id), named = (x, o) => (o.who && C.norm(x.merchant).includes(C.norm(o.who)) ? 0 : 1), take = (l) => { free = free.filter((x) => !l.includes(x)); this.autos = (this.autos || 0) + l.length; };
@@ -987,7 +1000,7 @@ class Ledger {
   // 自動で(または選んで)返ってきた分にした明細の入金を、ふつうの収入に戻す。その割り勘とは、もう自動で合わせない
   unBack({ id }) {
     const t = this.get(id); must(t.back && t.ev & STATEMENT, 'この記録は戻せないよ');
-    (t.apart ??= []).push(t.back); Object.assign(t, { kind: 'in', category: REST, src: '' }); delete t.back; delete t.met; this.findBacks();
+    (t.apart ??= []).push(t.back); Object.assign(t, { kind: 'in', category: this.incomeOf({ merchant: t.merchant }), src: '' }); delete t.back; delete t.met; this.findBacks();
   }
   // 手で入れた「返ってきた分」と、だいたい同じ額の収入が両方あるか、前の記録もさかのぼって探す。勝手にまとめず聞く。
   // 口座は見ない(手で入れたときに、ちがう口座のままのことがあるから)
@@ -1188,7 +1201,7 @@ class Ledger {
       spots: this.d.spots.map((s) => { const b = this.d.buys.find((x) => x.tx === `s${s.id}`); return { ...s, amount: s.yen, trade: this.spotDay(s), done: Boolean(b?.parts.length), inCsv: b ? !b.parts.length : !this.fundOf(s.name) }; }),
       planless: this.d.funds.length > 1 && this.d.tx.some((t) => isBuy(t) && this.buyDate(t) >= this.d.funds[0].from && !this.planOf(t)),
       funds: this.d.funds.map((f) => ({ ...this.fundGain(f), like: Boolean(f.like), guess: Boolean(f.guess), id: f.id, name: f.name, units: this.unitsOf(f), plan: f.plan, nav: f.nav, date: f.date, value: f.nav ? Math.round(this.unitsOf(f) * f.nav / 10000) : null })), fundDate: this.d.funds.reduce((m, f) => (f.date && f.date > m ? f.date : m), ''),
-      recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
+      recs: [...this.d.recs].sort((a, b) => a.day - b.day || a.id - b.id), inRules: this.d.inRules, rules: [...this.d.rules].sort((a, b) => (a.name < b.name ? -1 : 1)),
       lents: this.sorted().filter((t) => this.owed(t) > 0).map((t) => ({ ...this.view(t), near: this.gotNear(t) })),
       same: this.sorted().map((t) => this.view(t)).filter((t) => t.maybeSame),
     };
@@ -1783,7 +1796,7 @@ async function doPrices() {
 const L = (name) => (b) => change(() => ledger[name](b));
 const actions = {
   '/api/add': L('addManual'), '/api/update': L('update'), '/api/category': L('setCategory'), '/api/move': L('setMove'), '/api/move/forget': L('forgetMove'), '/api/move/split': L('splitMove'), '/api/delete': L('remove'), '/api/cancel': async (b) => { await change(() => ledger.cancel(b)); await updatePrices(); }, '/api/same': L('resolveSame'),
-  '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/sort': L('sortCategory'), '/api/income/save': L('saveIncome'), '/api/income/sort': L('sortIncome'), '/api/income/delete': L('deleteIncome'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
+  '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/sort': L('sortCategory'), '/api/income/save': L('saveIncome'), '/api/income/sort': L('sortIncome'), '/api/income/delete': L('deleteIncome'), '/api/income/forget': L('forgetIn'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
   '/api/account/save': L('saveAccount'), '/api/account/delete': L('deleteAccount'), '/api/rec/save': L('saveRec'), '/api/rec/delete': L('deleteRec'),
   '/api/fund/delete': L('deleteFund'), '/api/prices': updatePrices, '/api/funds': async () => ({ list: await fundList() }),
   '/api/extra': L('setExtra'), '/api/lent/back': L('repay'), '/api/lent/link': L('linkBack'), '/api/lent/drop': L('giveUp'), '/api/lent/undo': L('unBack'),
@@ -2052,7 +2065,7 @@ function draw() {
   $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口・値段を自動で取れない投信だよ`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
   $('inset').replaceChildren(...D.income.map((c) => { const lock = c === D.restIncome, r = line(c, lock ? 'まだ分けてない分' : '', '', lock ? null : () => inForm(c), lock ? '' : 'go'); r.dataset.sort = c; return lock ? r : swipe(r, () => confirm(inAsk(c)) && act('/api/income/delete', { name: c })); }));
   $('catset').replaceChildren(...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => { const r = c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return c === '未分類' || D.locked.includes(c) ? r : swipe(r, () => confirm(catAsk(c)) && act('/api/category/delete', { name: c })); }));
-  $('rules').replaceChildren(...D.moves.map((m) => el('div', { className: 'line' }, el('span', { textContent: `${m.name} → ${moveName(m.to)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/move/forget', { key: m.key }) }))), ...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : D.moves.length ? [] : [none('分類を直すと、ここに覚えるよ。')]));
+  $('rules').replaceChildren(...D.moves.map((m) => el('div', { className: 'line' }, el('span', { textContent: `${m.name} → ${moveName(m.to)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/move/forget', { key: m.key }) }))), ...D.inRules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${r.category}(収入)` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/income/forget', { merchant: r.merchant }) }))), ...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : D.moves.length || D.inRules.length ? [] : [none('分類を直すと、ここに覚えるよ。')]));
   $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
 }
 // 使ったお金を大カテゴリごとに円グラフで。大きい6つに色をつけて、残りは灰色の「ほか」にまとめる。押すと、まん中にその分が出る
