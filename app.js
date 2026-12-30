@@ -282,6 +282,7 @@ const validMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 // 楽天カードでの投信の積立。使ったお金ではなく、楽天証券に移したお金として数える
 const SEC = /楽天証券|ラクテンシ[ヨョ]ウケン/;
 const NEAR = 14; // 同じお金か聞くのは、日付の差がこの日数まで。これより離れた分は、本人が選んだときだけまとめる
+const LATE = 31; // 割り勘の買い物からこの日数までに、ぴったり同じ額が明細に入ってきたら、返ってきた分とみなす
 const about = (n) => Math.max(100, Math.round(n / 10)); // 「だいたい同じ額」とみなす差(1割か100円)
 const REST = 'その他の収入'; // 分けていない収入が入るところ。名前は変えられない
 const isTsumitate = (t) => t.kind === 'out' && t.src === 'card' && SEC.test(String(t.merchant).normalize('NFKC'));
@@ -822,6 +823,7 @@ class Ledger {
   }
   // 1ファイル(1通)をまとめて入れる。途中で失敗したら全部なかったことにする。
   importRecords({ kind, records, balance, holdings, trades, date }) {
+    this.autos = 0;
     return this.transaction(() => {
       const count = new Map(), out = { added: 0, merged: 0, skipped: 0 }, accs = this.d.accounts;
       for (const raw of records) {
@@ -949,10 +951,42 @@ class Ledger {
   // lent=返してもらう額、who=だれから。返ってきたお金は、back に元の買い物の番号を入れた振替にして、収入に数えない
   gotBack(id) { return total(this.d.tx.filter((t) => t.back === id)); }
   owed(t) { return t.lent ? Math.max(0, t.lent - Math.round(t.lent * (this.refunds.get(t.id) || 0) / t.amount) - this.gotBack(t.id)) : 0; }
+  // 明細(CSV)の入金が、割り勘で返ってきた分とぴったり同じ額なら、聞かずに返ってきた分にする(収入に数えない)。違ったら unBack で戻せる。
+  // 分類を選んである収入は、本人が決めたものなのでさわらない
+  autoBacks() {
+    const d = this.d, asked = new Set(d.tx.map((t) => t.maybe_same).filter(Boolean)), by = new Map(d.tx.map((t) => [t.id, t]));
+    let free = d.tx.filter((x) => x.kind === 'in' && x.ev & STATEMENT && x.dst && x.category === REST && !asked.has(x.id)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id));
+    if (!free.length) return;
+    this.pair(); // 返金の分を先に計算しておく
+    const no = (x, id) => (x.apart || []).includes(id), named = (x, o) => (o.who && C.norm(x.merchant).includes(C.norm(o.who)) ? 0 : 1), take = (l) => { free = free.filter((x) => !l.includes(x)); this.autos = (this.autos || 0) + l.length; };
+    // 1. 手で「返してもらった」を入れてあるもの。口座は明細のほうに直る
+    for (const b of d.tx.filter((t) => t.back && t.ev === EV.manual && !t.met)) {
+      const o = by.get(b.back); if (!o) continue;
+      const x = free.filter((y) => y.amount === b.amount && y.date >= o.date && (y.date <= b.date || dayDiff(y.date, b.date) <= NEAR) && (!y.maybe_same || y.maybe_same === b.id) && !no(y, b.id) && !no(b, y.id) && !no(y, o.id))
+        .sort((p, q) => named(p, o) - named(q, o) || (p.dst === b.dst ? 0 : 1) - (q.dst === b.dst ? 0 : 1) || dayDiff(p.date, b.date) - dayDiff(q.date, b.date))[0];
+      if (!x) continue;
+      for (const y of d.tx) if (y.maybe_same === b.id) y.maybe_same = null;
+      take([x]); b.maybe_same = null; x.maybe_same = b.id; this.resolveSame({ id: x.id, same: true });
+    }
+    // 2. まだ返してもらっていない割り勘。残りと同じ額が1つか、残りを同じ額で割った分が人数分そろっているとき
+    for (const o of d.tx.filter((t) => t.lent).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id))) {
+      const left = this.owed(o); if (!left) continue;
+      const can = free.filter((x) => !x.maybe_same && x.date >= o.date && dayDiff(x.date, o.date) <= LATE && !no(x, o.id)).sort((p, q) => named(p, o) - named(q, o));
+      for (let n = 1; n <= 9; n++) {
+        const l = can.filter((x) => x.amount * n === left).slice(0, n); if (l.length < n) continue;
+        for (const x of l) Object.assign(x, { kind: 'move', category: '', src: '', back: o.id, met: 1 }); take(l); break;
+      }
+    }
+  }
+  // 自動で(または選んで)返ってきた分にした明細の入金を、ふつうの収入に戻す。その割り勘とは、もう自動で合わせない
+  unBack({ id }) {
+    const t = this.get(id); must(t.back && t.ev & STATEMENT, 'この記録は戻せないよ');
+    (t.apart ??= []).push(t.back); Object.assign(t, { kind: 'in', category: REST, src: '' }); delete t.back; delete t.met; this.findBacks();
+  }
   // 手で入れた「返ってきた分」と、だいたい同じ額の収入が両方あるか、前の記録もさかのぼって探す。勝手にまとめず聞く。
   // 口座は見ない(手で入れたときに、ちがう口座のままのことがあるから)
   findBacks() {
-    const d = this.d;
+    const d = this.d; this.autoBacks();
     for (const x of d.tx) if (x.maybe_same && x.kind === 'in') { const b = d.tx.find((t) => t.id === x.maybe_same); if (b?.back && dayDiff(x.date, b.date) > NEAR) x.maybe_same = null; } // 前に聞いていた、離れすぎた分
     const asked = new Set(d.tx.map((t) => t.maybe_same).filter(Boolean)), pairs = [];
     for (const b of d.tx) {
@@ -1039,7 +1073,7 @@ class Ledger {
     const o = t.maybe_same && this.d.tx.find((x) => x.id === t.maybe_same);
     return { id: t.id, kind: t.kind, date: t.date, amount: t.amount, merchant: t.merchant, category: t.category, src: t.src, dst: t.dst, memo: t.memo, status,
       cancel: isRefund(t) ? 'refund' : !this.refunds.get(t.id) ? '' : this.refunds.get(t.id) < t.amount ? 'part' : 'all', canCancel: t.amount > 0 && (t.kind === 'out' || isBuy(t)) && (this.refunds.get(t.id) || 0) < t.amount,
-      maybeSame: o ? { date: o.date, merchant: o.merchant, amount: o.amount } : null, own: this.own(t), lent: t.lent || 0, who: t.who || '', owed: this.owed(t), back: Boolean(t.back), canLink: Boolean(t.back) && t.ev === EV.manual && !t.met, joined: t.parts?.length || 0 };
+      maybeSame: o ? { date: o.date, merchant: o.merchant, amount: o.amount } : null, own: this.own(t), lent: t.lent || 0, who: t.who || '', owed: this.owed(t), back: Boolean(t.back), from: (t.back && this.d.tx.find((x) => x.id === t.back)?.src) || '', canLink: Boolean(t.back) && t.ev === EV.manual && !t.met, canUnback: Boolean(t.back && t.ev & STATEMENT), gots: t.lent ? this.d.tx.filter((x) => x.back === t.id).map((x) => this.view(x)) : [], joined: t.parts?.length || 0 };
   }
   own(t) { const o = t.cancels ? this.d.tx.find((x) => x.id === t.cancels) : null; return own({ get: () => o })(t); }
   sorted() { return [...this.d.tx].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1)); }
@@ -1047,7 +1081,7 @@ class Ledger {
   search({ q = '', category = '', month = '', noBill = '' }) {
     must(!month || validMonth(month), '月がおかしいよ');
     const k = C.norm(q);
-    const l = this.sorted().filter((t) => !(noBill && category !== '@move' && t.kind === 'move' && (this.isCard(t.dst) || (t.back && !k))) && (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
+    const l = this.sorted().filter((t) => !(noBill && category !== '@move' && t.kind === 'move' && this.isCard(t.dst)) && (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
       && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && (category.endsWith('/') ? t.category === category.slice(0, -1) : t.category === category || C.big(t.category) === category))));
     return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
@@ -1746,7 +1780,7 @@ const actions = {
   '/api/settings': L('saveSettings'), '/api/category/save': L('saveCategory'), '/api/category/sort': L('sortCategory'), '/api/income/save': L('saveIncome'), '/api/income/sort': L('sortIncome'), '/api/income/delete': L('deleteIncome'), '/api/category/delete': L('deleteCategory'), '/api/rule/delete': L('forget'),
   '/api/account/save': L('saveAccount'), '/api/account/delete': L('deleteAccount'), '/api/rec/save': L('saveRec'), '/api/rec/delete': L('deleteRec'),
   '/api/fund/delete': L('deleteFund'), '/api/prices': updatePrices, '/api/funds': async () => ({ list: await fundList() }),
-  '/api/extra': L('setExtra'), '/api/lent/back': L('repay'), '/api/lent/link': L('linkBack'), '/api/lent/drop': L('giveUp'),
+  '/api/extra': L('setExtra'), '/api/lent/back': L('repay'), '/api/lent/link': L('linkBack'), '/api/lent/drop': L('giveUp'), '/api/lent/undo': L('unBack'),
   '/api/paybank': (b) => change(() => ledger.setPayBank(b)),
   '/api/buyday': async (b) => { await change(() => ledger.setBuyDay(b)); await updatePrices(); },
   '/api/tsumi': async (b) => { await change(() => ledger.setTsumi(b)); await updatePrices(); },
@@ -1759,7 +1793,7 @@ const actions = {
       const got = readCsv(Buffer.from(bytes), name), r = await change(() => ledger.importRecords(got));
       const message = got.kind === 'trades' ? r.stale ? '楽天証券の取引履歴: もっと新しい残高が入ってるから、変えなかったよ' : `楽天証券の取引履歴: 買った記録${got.trades.filter((t) => !t.sell).length}件の約定日と値段を入れたよ`
         : got.kind === 'invest' ? r.stale ? '楽天証券: もっと新しい残高が入ってるから、変えなかったよ'
-        : `楽天証券: ${got.balance.date.replaceAll('-', '/')}の残高にしたよ${got.cash ? '(預り金も入ってる)' : '(預り金は入ってない)'}${got.noGain ? `。プラスマイナスが読めない商品が${got.noGain}件あって、合計は出してないよ` : ''}` : `${name}: 新しく${r.added}件、まとめた${r.merged}件、もう入ってた${r.skipped}件`;
+        : `楽天証券: ${got.balance.date.replaceAll('-', '/')}の残高にしたよ${got.cash ? '(預り金も入ってる)' : '(預り金は入ってない)'}${got.noGain ? `。プラスマイナスが読めない商品が${got.noGain}件あって、合計は出してないよ` : ''}` : `${name}: 新しく${r.added}件、まとめた${r.merged}件、もう入ってた${r.skipped}件${ledger.autos ? `。割り勘で返ってきた分が${ledger.autos}件あったから、収入に数えてないよ` : ''}`;
       if (!r.stale) await updatePrices(); // 新しい積立が入っていたら、約定日と値段を調べる
       say(true, message);
       const miss = got.unread?.length ? `読めなくて入れてない行が${got.unread.length}つあるよ。${got.unread.slice(0, 5).join('、')}` : '';
@@ -2135,7 +2169,7 @@ function drawAcc(put) {
   for (const t of more.items) {
     if (t.day.slice(0, 7) !== mo) { mo = t.day.slice(0, 7); const s = more.months[mo]; rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: `入 ${yen(s.in)}・出 ${yen(s.out)}` }))); }
     const other = accName(t.src === a.id ? t.dst : t.src);
-    const what = t.kind === 'move' ? (other ? `${other}${t.delta < 0 ? 'へ' : 'から'}` : '振替') : catName(t.category);
+    const what = t.back ? `割り勘の振替・${backText(t)}` : t.kind === 'move' ? (other ? `${other}${t.delta < 0 ? 'へ' : 'から'}` : '振替') : catName(t.category);
     rows.push(line(shop(t), small(t.day === t.date || a.id !== 'rakutensec' || t.src !== 'card' ? md(t.day) : `${md(t.date)}にカード払い → ${md(t.day)}約定`, what, t.plan && `${md(t.plan)}ごろに買う予定`, CANCELS[t.cancel], t.memo), signed(t.delta), () => txForm(t), t.delta > 0 ? 'plus' : ''));
     if (t.extra) rows.push(extraRow(a, t));
   }
@@ -2143,6 +2177,8 @@ function drawAcc(put) {
   if (more.count > more.items.length) rows.push(el('button', { type: 'button', textContent: `もっと見る(あと${more.count - more.items.length}件)`, onclick: () => { accLimit += 100; load(true); } }));
   put(a.name, a.balance === null ? '残高はまだ' : yen(a.balance), a.balance === null ? '' : a.auto && a.type === 'pay' ? '記録から計算。ちがったら右上で直してね' : a.auto ? small(a.gain === null ? 'カードの積立や移したお金の合計だよ' : `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, plan(a)) : a.type === 'invest' ? small(plan(a), a.gain !== null && `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, a.id === 'rakutensec' && '投信の値段が動いた分は、下の入出金には出ないよ') : `${md(a.date)}の残高から計算`, a.id === 'rakutensec' ? '投信の損益' : '入出金', a.id === 'rakutensec' ? [...fundRows(), ...rows] : rows);
 }
+// 返ってきた分は、払った口座から入った口座への振替として見せる。カードの使用分は払った全額のままなので、記録の中身(src)は空のまま
+const backText = (t) => (t.from && t.from !== t.dst ? `${accName(t.from) || '?'} → ${accName(t.dst) || '?'}` : `${accName(t.dst) || '口座なし'}に戻った分`);
 const lentText = (t) => t.lent > 0 && `払った額${yen(t.amount)}・立て替え${yen(t.lent)}${t.owed ? '' : '(すんだよ)'}`;
 const CANCELS = { refund: 'キャンセル・返金', part: '一部キャンセルずみ', all: 'キャンセルずみ' };
 function drawList({ count, items }) {
@@ -2155,8 +2191,8 @@ function drawList({ count, items }) {
     // 左の絵を押すと分類、ほかを押すと記録を直す
     const pic = t.category === '未分類' ? el('b', { textContent: '？' }) : icon(move ? MOVES : t.category.split('/')[0]);
     const cat = move ? el('span', { className: 'ic' }, pic) : el('button', { type: 'button', className: 'ic', ariaLabel: `${name}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', onclick: () => openCats({ value: t.category, title: name, ...(t.kind === 'in' ? { income: true } : { move: moveOf(t) }), done: (category) => act('/api/category', { id: t.id, category }) }) }, pic);
-    const where = t.back ? `${accName(t.dst) || '口座なし'}に入った・収入には入れてないよ` : move ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
-    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(t.back ? '割り勘' : move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), `${t.kind === 'in' ? '+' : ''}${yen(t.amount)}`, () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
+    const where = t.back ? backText(t) : move ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
+    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(t.back ? '割り勘の振替' : move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), `${t.kind === 'in' ? '+' : ''}${yen(t.kind === 'out' ? t.own : t.amount)}`, () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
   }));
 }
 
@@ -2191,15 +2227,16 @@ function txForm(t) {
   const split = back ? null : makeSplit(amount, (n, i, unit) => field(n === 'もらう' ? '返してもらう金額(円)' : n === 'だれ' ? 'だれから' : n, i), t);
   const pick = (k) => {
     kind = k; seg.forEach((b, i) => { b.ariaPressed = String(['out', 'in', 'move'][i] === k); });
-    fc.hidden = k === 'move'; fs.hidden = k === 'in'; fd.hidden = k === 'out'; split?.rows.forEach((r, i) => { r.classList.toggle('off', k !== 'out'); }); if (!t) src.value = k === 'out' ? cashId() : '';
+    fc.hidden = k === 'move'; fs.hidden = k === 'in' || Boolean(t?.back && k === 'move'); fd.hidden = k === 'out'; split?.rows.forEach((r, i) => { r.classList.toggle('off', k !== 'out'); }); if (!t) src.value = k === 'out' ? cashId() : '';
     { const v = t?.kind === k ? t.category : k === 'in' ? D.restIncome : '食費'; cat.replaceChildren(...(k === 'in' ? options(D.income.map((c) => [c, c]), v) : catOptions(v))); }
   };
   pick(kind);
   const value = () => { const n = num(amount); return back && n !== null ? -Math.abs(n) : n; };
-  openForm(back ? 'キャンセル・返金を直す' : t ? '記録を直す' : '入力する', [...(back ? [] : [el('div', { className: 'seg' }, ...seg)]), field(back ? '返ってきた金額(円)' : '金額(円)', amount), field('お店・内容', name), fc, fs, fd, ...(split?.rows || []), field('日付', date), field('メモ', memo)],
+  openForm(back ? 'キャンセル・返金を直す' : t ? '記録を直す' : '入力する', [...(back ? [] : [el('div', { className: 'seg' }, ...seg)]), field(back ? '返ってきた金額(円)' : '金額(円)', amount), field('お店・内容', name), fc, fs, fd, ...(split?.rows || []), ...(t?.gots?.length ? [el('div', {}, el('b', { className: 'small', textContent: '返ってきた分' }), ...t.gots.map((x) => Object.assign(line(shop(x), small(md(x.date), accName(x.dst)), yen(x.amount), () => txForm(x), 'go'), { type: 'button' })))] : []), field('日付', date), field('メモ', memo)],
     () => [t ? '/api/update' : '/api/add', { id: t?.id, kind, amount: value(), merchant: name.value, memo: memo.value, category: cat.value, src: src.value, dst: dst.value, date: date.value, ...(split && kind === 'out' && split.value()) }],
     t && { ask: txAsk(t), path: '/api/delete', data: { id: t.id } },
     (t?.canCancel && { label: 'キャンセルになった', ask: `${md(t.date)} ${t.merchant} ${yen(t.amount)} をキャンセルにする？今日の日付で、逆の記録を足すよ。`, path: '/api/cancel', data: { id: t.id } }) || (t?.joined > 0 && { label: `${t.joined}件に戻す`, ask: `同じ振替として1件にまとめた記録だよ。元の${t.joined}件に戻す？`, path: '/api/move/split', data: { id: t.id } })
+    || (t?.canUnback && { label: '割り勘の分じゃない', ask: 'ふつうの収入に戻す？割り勘は、まだ返してもらってないことになるよ。', path: '/api/lent/undo', data: { id: t.id } })
     || (((t?.kind === 'in' && D.splits) || t?.canLink) && { label: t.canLink ? '同じ入金を選ぶ' : '割り勘で返ってきた分にする', go: () => linkForm(t) }));
 }
 // 日付が離れていても、自分で「同じお金」を選んで1つにまとめる
