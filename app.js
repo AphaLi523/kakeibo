@@ -959,9 +959,10 @@ class Ledger {
     if (!free.length) return;
     this.pair(); // 返金の分を先に計算しておく
     const no = (x, id) => (x.apart || []).includes(id), named = (x, o) => (o.who && C.norm(x.merchant).includes(C.norm(o.who)) ? 0 : 1), take = (l) => { free = free.filter((x) => !l.includes(x)); this.autos = (this.autos || 0) + l.length; };
+    const give = (l, o) => { for (const x of l) Object.assign(x, { kind: 'move', category: '', src: '', back: o.id, met: 1 }); take(l); };
     // 1. 手で「返してもらった」を入れてあるもの。口座は明細のほうに直る
     for (const b of d.tx.filter((t) => t.back && t.ev === EV.manual && !t.met)) {
-      const o = by.get(b.back); if (!o) continue;
+      const o = by.get(b.back); if (!o || this.owed(o) >= b.amount) continue; // まだ同じ額が残っていたら、別の人の分かもしれないので置きかえない
       const x = free.filter((y) => y.amount === b.amount && y.date >= o.date && (y.date <= b.date || dayDiff(y.date, b.date) <= NEAR) && (!y.maybe_same || y.maybe_same === b.id) && !no(y, b.id) && !no(b, y.id) && !no(y, o.id))
         .sort((p, q) => named(p, o) - named(q, o) || (p.dst === b.dst ? 0 : 1) - (q.dst === b.dst ? 0 : 1) || dayDiff(p.date, b.date) - dayDiff(q.date, b.date))[0];
       if (!x) continue;
@@ -974,7 +975,12 @@ class Ledger {
       const can = free.filter((x) => !x.maybe_same && x.date >= o.date && dayDiff(x.date, o.date) <= LATE && !no(x, o.id)).sort((p, q) => named(p, o) - named(q, o));
       for (let n = 1; n <= 9; n++) {
         const l = can.filter((x) => x.amount * n === left).slice(0, n); if (l.length < n) continue;
-        for (const x of l) Object.assign(x, { kind: 'move', category: '', src: '', back: o.id, met: 1 }); take(l); break;
+        give(l, o); break;
+      }
+      // 人数で割った1人分とぴったり同じ額。1人だけPayPay、ほかは現金、でもわかる(端数は自分がもつので、自分の分は1人分より少し多いことがある)
+      for (const x of can) {
+        const n = o.lent / x.amount, rest = o.amount - o.lent - x.amount;
+        if (free.includes(x) && Number.isInteger(n) && n > 1 && rest >= 0 && rest <= n && x.amount <= this.owed(o)) give([x], o);
       }
     }
   }
