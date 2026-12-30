@@ -1096,12 +1096,12 @@ class Ledger {
   }
   own(t) { const o = t.cancels ? this.d.tx.find((x) => x.id === t.cancels) : null; return own({ get: () => o })(t); }
   sorted() { return [...this.d.tx].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1)); }
-  // noBill: カードの引き落とし(銀行→カード)を出さない。使った分はもう出ているため。「振替」でしぼったときは出す
-  search({ q = '', category = '', month = '', noBill = '' }) {
+  // noBill: カードの引き落とし(銀行→カード)と、割り勘で返ってきた分を出さない(返ってきた分は、検索したときは出す)。使った分はもう出ているため。「振替」でしぼったときは出す
+  search({ q = '', category = '', month = '', noBill = '', kind = '' }) { // kind: out=支出だけ / in=収入だけ
     must(!month || validMonth(month), '月がおかしいよ');
     const k = C.norm(q);
-    const l = this.sorted().filter((t) => !(noBill && category !== '@move' && t.kind === 'move' && this.isCard(t.dst)) && (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
-      && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && (category.endsWith('/') ? t.category === category.slice(0, -1) : t.category === category || C.big(t.category) === category))));
+    const l = this.sorted().filter((t) => !(noBill && category !== '@move' && t.kind === 'move' && (this.isCard(t.dst) || (t.back && !k))) && (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
+      && (!kind || t.kind === kind) && (!category || (kind === 'in' ? t.category === category : category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && (category.endsWith('/') ? t.category === category.slice(0, -1) : t.category === category || C.big(t.category) === category))));
     return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
   isCard(id) { return this.d.accounts.some((a) => a.id === id && a.type === 'card'); }
@@ -1944,6 +1944,7 @@ const yen = (n) => `${n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('ja-JP')}�
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const toInt = (s) => { const t = String(s).normalize('NFKC').replace(/[,\s円¥]/g, ''); return /^-?\d+$/.test(t) ? Number(t) : NaN; };
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
+let side = ''; // 記録で見るもの(''=全部 / out=支出 / in=収入)
 let only = ''; // 収支の記録を、どの分類にしぼっているか
 let month = '', D = null, view = 'home', last = '';
 // 別の画面。{ acc: 口座 } / { acc, fund: 投信 } / { card: カード } / { month } / { month, cat }。more=その画面に出す記録
@@ -1956,7 +1957,7 @@ async function act(path, data) {
   $('error').hidden = true;
   try { const v = await api(path, data); await load(true); return v; } catch (e) { fail(e); return null; }
 }
-const query = () => new URLSearchParams({ month, q: $('q').value, category: only, noBill: 1 });
+const query = () => new URLSearchParams({ month, q: $('q').value, category: only, kind: side, noBill: 1 });
 async function load(force) {
   if (!K.isOpen()) return;
   // 選んでる最中や入力画面を開いてる間は、画面を勝手に変えない
@@ -2094,9 +2095,10 @@ function drawPie() {
   }) : [none('まだ何も入ってないよ。')]));
 }
 // 記録のしぼりこみ。大カテゴリだけでも、小カテゴリまででも選べる
-const NAMES = { '': 'すべて', '@in': '収入', '@move': '振替' };
+const NAMES = { '': 'すべて', '@move': '振替' };
 function drawOnly() {
-  const [b, s] = only.split('/'); if (!(only in NAMES) && !(D.categories.includes(b) && (s === undefined || D.subs[b].includes(s)))) { only = ''; load(true); } // 消したり名前を変えたりした分類
+  for (const x of $('sides').children) { x.ariaPressed = String(x.dataset.side === side); x.onclick = () => { if (side === x.dataset.side) return; side = x.dataset.side; only = ''; load(true); }; }
+  const [b, s] = only.split('/'); if (!(only in NAMES) && !(side === 'in' ? D.income.includes(only) : D.categories.includes(b) && (s === undefined || D.subs[b].includes(s)))) { only = ''; load(true); } // 消したり名前を変えたりした分類
   const name = NAMES[only] ?? catName(only); $('fc').replaceChildren(el('span', { textContent: NAMES[only] ?? (s || b) })); $('fc').ariaLabel = `分類でしぼる。今は${name}`; $('fc').classList.toggle('on', Boolean(only));
 }
 let told = false; // 積立の知らせで、1回だけ開いておく
@@ -2405,7 +2407,7 @@ sortable($('inset'), (list) => act('/api/income/sort', { list }));
 sortable($('catset'), (list) => act('/api/category/sort', { list: [...list, ...D.categories.filter((c) => c !== '未分類' && !list.includes(c))] })); // 出していない分類は後ろに
 
 // ---- 操作 ----
-async function go(v) { view = v; only = ''; await load(true); scrollTo(0, 0); }
+async function go(v) { view = v; only = side = ''; await load(true); scrollTo(0, 0); }
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { $('q').value = ''; go(b.dataset.view); }; });
 // 割り勘。人数を選ぶと、返してもらう分を計算する(割り切れない分は自分がもつ)。row(名前, 部品)=1行の作り方
 function makeSplit(amount, row, t) {
@@ -2481,8 +2483,9 @@ function drawCats(top) {
   // 銀行や電子マネーから出たお金は、支出に数えない振替としても選べる
   const { move } = ask, moves = () => [...(D.accounts.find((a) => a.id === move.src)?.type === 'bank' ? ['bill'] : []), ...D.accounts.filter((a) => a.type !== 'card' && a.id !== move.src).map((a) => a.id)].map((to) => tile(MOVES, moveName(to), false, (e) => { ask.done &&= () => act('/api/move', { id: move.id, to }); pick('')(e); }));
   if (ask.find) { // しぼりこみ用。大カテゴリを選ぶと、小カテゴリの前に「(大カテゴリ)すべて」も出す
+    if (side === 'in') return showTiles([tile('すべて', 'すべて', !ask.value, pick('')), ...D.income.map((c) => tile(c, c, c === ask.value, pick(c)))]);
     return showTiles(top ? [tile(top, `${top}すべて`, ask.value === top, pick(top)), ...D.subs[top].map((x) => tile(top, x, ask.value === `${top}/${x}`, pick(`${top}/${x}`)))]
-      : [tile('すべて', 'すべて', !ask.value, pick('')), ...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => tile(c, c, c === b, D.subs[c].length ? () => slideCats(c) : pick(c))), tile('給与・報酬', '収入', ask.value === '@in', pick('@in')), tile(MOVES, '振替', ask.value === '@move', pick('@move'))]);
+      : [tile('すべて', 'すべて', !ask.value, pick('')), ...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => tile(c, c, c === b, D.subs[c].length ? () => slideCats(c) : pick(c))), ...(side ? [] : [tile(MOVES, '振替', ask.value === '@move', pick('@move'))])]);
   }
   showTiles([...(top === '@move' ? moves() : top
     ? D.subs[top].map((x) => tile(top, x, b === top && s === x, pick(`${top}/${x}`)))
