@@ -1047,7 +1047,7 @@ class Ledger {
   search({ q = '', category = '', month = '', noBill = '' }) {
     must(!month || validMonth(month), '月がおかしいよ');
     const k = C.norm(q);
-    const l = this.sorted().filter((t) => !(noBill && category !== '@move' && t.kind === 'move' && this.isCard(t.dst)) && (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
+    const l = this.sorted().filter((t) => !(noBill && category !== '@move' && t.kind === 'move' && (this.isCard(t.dst) || (t.back && !k))) && (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
       && (!category || (category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && (category.endsWith('/') ? t.category === category.slice(0, -1) : t.category === category || C.big(t.category) === category))));
     return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
@@ -2155,8 +2155,8 @@ function drawList({ count, items }) {
     // 左の絵を押すと分類、ほかを押すと記録を直す
     const pic = t.category === '未分類' ? el('b', { textContent: '？' }) : icon(move ? MOVES : t.category.split('/')[0]);
     const cat = move ? el('span', { className: 'ic' }, pic) : el('button', { type: 'button', className: 'ic', ariaLabel: `${name}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', onclick: () => openCats({ value: t.category, title: name, ...(t.kind === 'in' ? { income: true } : { move: moveOf(t) }), done: (category) => act('/api/category', { id: t.id, category }) }) }, pic);
-    const where = move ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
-    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), `${t.kind === 'in' ? '+' : ''}${yen(t.amount)}`, () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
+    const where = t.back ? `${accName(t.dst) || '口座なし'}に入った・収入には入れてないよ` : move ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
+    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(t.back ? '割り勘' : move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), `${t.kind === 'in' ? '+' : ''}${yen(t.amount)}`, () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
   }));
 }
 
