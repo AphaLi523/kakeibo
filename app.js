@@ -2031,7 +2031,7 @@ function draw() {
   const diff = D.total - D.previous;
   $('trio').replaceChildren(...[['使ったお金', yen(D.total)], ['収入', yen(D.incomeTotal)], ['収支', `${D.net > 0 ? '+' : ''}${yen(D.net)}`],
     ].map(([a, b]) => el('div', {}, el('dt', { textContent: a }), el('dd', { textContent: b }))));
-  $('diff').hidden = !D.previous; $('diff').textContent = `${now ? '先月の同じ日まで' : '前の月'}より${yen(Math.abs(diff))}${diff > 0 ? '多い' : '少ない'}`;
+  $('diff').hidden = !D.previous; $('diff').textContent = `${now ? '先月同日' : '前月比'} ${diff > 0 ? '+' : ''}${yen(diff)}`;
   drawPie();
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
   const cardLines = () => D.cards.map((c) => line(c.name, c.next ? (c.late ? '銀行の残高が古いよ' : `${md(c.next)}ごろ引き落とし`) : '', yen(-c.total || 0), () => open({ card: c.id }), 'go'));
