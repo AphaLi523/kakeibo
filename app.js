@@ -2566,8 +2566,35 @@ $('settings').onsubmit = async (e) => {
   const ok = await act('/api/settings', { foodBudget: num($('budget')), includeEatingOut: $('eatOut').checked });
   $('saved').textContent = ok ? '保存したよ' : ''; setTimeout(() => { $('saved').textContent = ''; }, 2500);
 };
-const move = (n) => { const [y, m] = month.split('-').map(Number), d = new Date(y, m - 1 + n, 1); month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; load(true); };
+const move = (n) => { const [y, m] = month.split('-').map(Number), d = new Date(y, m - 1 + n, 1); month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; return load(true); };
 $('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
+// カレンダーを左右になぞると月が変わる(左へ=次の月、右へ=前の月)。指についてきて、はなすとすべって入れかわる
+let cs = null, calBusy = false, calSkip = 0, calIn = null; // calIn: 新しい月が入ってくる動き。途中でも、次をなぞれる
+const calGo = async (from, step) => {
+  const box = $('cal'), w = box.offsetWidth, still = matchMedia('(prefers-reduced-motion:reduce)').matches, slide = (a, b, ms, easing) => (still ? null : box.animate([{ transform: `translateX(${a}px)`, opacity: 1 - Math.min(1, Math.abs(a) / w) }, { transform: `translateX(${b}px)`, opacity: 1 - Math.min(1, Math.abs(b) / w) }], { duration: ms, easing, fill: 'forwards' }));
+  const done = (a, ms) => a && Promise.race([a.finished.catch(() => {}), new Promise((r) => { setTimeout(r, ms + 80); })]); // 画面がかくれていて動きが止まっても、先に進む
+  calBusy = true; let out = null;
+  try {
+    out = slide(from, step ? -step * w : 0, step ? 140 : 220, step ? 'ease-in' : 'cubic-bezier(.22,1,.36,1)'); box.style.transform = box.style.opacity = ''; await done(out, step ? 140 : 220);
+    if (step) { await move(step); const come = calIn = slide(step * w, 0, 260, 'cubic-bezier(.22,1,.36,1)'); done(come, 260)?.then(() => come.cancel()); }
+  } finally { out?.cancel(); calBusy = false; }
+};
+$('cal').addEventListener('pointerdown', (e) => { cs = e.button || !e.isPrimary || calBusy ? null : { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, dx: 0, on: false }; });
+addEventListener('pointermove', (e) => {
+  if (!cs || e.pointerId !== cs.id) return;
+  const dx = e.clientX - cs.x, dy = Math.abs(e.clientY - cs.y);
+  if (!cs.on) { if (dy > 10 && dy > Math.abs(dx)) { cs = null; return; } if (Math.abs(dx) < 12 || Math.abs(dx) < dy * 1.5) return; cs.on = true; calIn?.cancel(); }
+  cs.dx = dx < 0 && $('next').disabled ? dx * .2 : dx; // 次の月がないときは、少しだけ動いて戻る
+  $('cal').style.transform = `translateX(${cs.dx}px)`; $('cal').style.opacity = 1 - Math.min(1, Math.abs(cs.dx) / $('cal').offsetWidth);
+});
+const calEnd = (e) => {
+  if (!cs || e.pointerId !== cs.id) return;
+  const { on, dx, at } = cs; cs = null; if (!on) return;
+  calSkip = e.timeStamp; const far = Math.abs(dx) > $('cal').offsetWidth * .25 || (Math.abs(dx) > 30 && Math.abs(dx) / (e.timeStamp - at) > .4);
+  calGo(dx, e.type === 'pointerup' && far && !(dx < 0 && $('next').disabled) ? (dx < 0 ? 1 : -1) : 0);
+};
+addEventListener('pointerup', calEnd); addEventListener('pointercancel', calEnd);
+$('cal').addEventListener('click', (e) => { if (calBusy || e.timeStamp - calSkip < 300) { e.stopPropagation(); e.preventDefault(); } }, true); // なぞったあとに、日を押したことにしない
 let timer; $('q').oninput = () => { clearTimeout(timer); timer = setTimeout(() => load(true), 200); }; $('fc').onclick = () => openCats({ find: true, value: only, title: 'どの分類を見る？', done: (c) => { only = c; load(true); } });
 $('addTx').onclick = () => D && txForm(); $('addAcc').onclick = () => accForm(); $('buyDay').onchange = () => setDay($('buyDay'));
 $('addFund').onclick = () => fundForm(); $('addRec').onclick = () => recForm(); $('addCat').onclick = () => catForm(); $('addIn').onclick = () => inForm();
