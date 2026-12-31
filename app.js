@@ -1759,7 +1759,7 @@ async function doSync() {
     const r = got.length ? await change(() => mail.apply(ledger, got)) : { added: 0, merged: 0, unread: 0 };
     if (r.added || r.merged) say(true, `メール: 新しく${r.added}件、まとめた${r.merged}件`);
     if (r.unread) say(false, `読めないカードのメールが${r.unread}通あるよ`);
-    status = `${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}にメールを確認したよ${r.unread ? `(読めないのが${r.unread}通)` : ''}`;
+    status = `${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}にメール確認${r.unread ? `(読めないのが${r.unread}通)` : ''}`;
   } catch (e) {
     if (e instanceof mail.LoginError) token = '';
     status = e.message; say(false, e.message);
@@ -1996,7 +1996,7 @@ function bars(box, rows, click) {
   box.replaceChildren(...(rows.length ? rows.map((r) => {
     const i = el('i'); i.style.width = `${Math.max(0, r.value) / max * 100}%`;
     return el(click ? 'button' : 'div', { className: 'bar', title: `${r.name}: ${yen(r.value)}`, onclick: click ? () => click(r.name, r) : null }, el('span', { textContent: r.name }), el('div', {}, i), el('span', { textContent: yen(r.value) }));
-  }) : [none('まだ何も入ってないよ。')]));
+  }) : [none('記録なし')]));
 }
 // under: 金額の下に小さく出すもの(評価損益)
 const line = (name, sub, value, onclick, cls = '', under = null) => el(onclick ? 'button' : 'div', { className: `line ${cls}`, onclick }, el('span', { textContent: name }, ...(sub ? [el('small', { textContent: sub })] : [])), el('b', { textContent: value }, ...(under ? [under] : [])));
@@ -2008,7 +2008,7 @@ const plan = (a) => (a.id === 'rakutensec' && D.pending ? `うち${yen(D.pending
 const gainText = (g, cost) => `${signed(g)}${cost > 0 ? `(${g > 0 ? '+' : g < 0 ? '−' : ''}${Math.abs(g / cost * 100).toFixed(2)}%)` : ''}`;
 const gainTag = (g, cost = 0) => (g === null ? null : el('small', { className: g > 0 ? 'up' : g < 0 ? 'down' : '', textContent: gainText(g, cost) }));
 const manyInvest = () => D.accounts.filter((x) => x.type === 'invest' && x.gain !== null).length > 1;
-const accLine = (a) => line(a.name, a.balance === null ? '' : plan(a), a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go', a.type === 'invest' && a.balance !== null ? gainTag(a.gain, manyInvest() ? 0 : D.invest?.cost) : null);
+const accLine = (a) => line(a.name, a.balance === null ? '' : plan(a), a.balance === null ? '未入力' : yen(a.balance), () => open({ acc: a.id }), 'go', a.type === 'invest' && a.balance !== null ? gainTag(a.gain, manyInvest() ? 0 : D.invest?.cost) : null);
 
 // 証券の口座が2つ以上あるときだけ、評価損益の合計も出す
 const investLine = () => (manyInvest() ? [line('証券の評価損益の合計', '', '', null, '', gainTag(D.invest.gain, D.invest.cost))] : []);
@@ -2019,7 +2019,7 @@ function draw() {
   $('heroLabel').textContent = over ? '食費、予算をこえてるよ' : now ? '今月の食費、あと' : 'この月の食費の残り';
   $('remaining').textContent = over ? `${yen(-food.remaining)}オーバー` : yen(food.remaining);
   $('remaining').classList.toggle('over', over);
-  $('heroUsed').textContent = `${yen(food.spent)} / ${yen(st.foodBudget)}`; $('heroDay').textContent = now && !over ? `1日${yen(food.perDay)}まで(残り${food.daysLeft}日)` : '';
+  $('heroUsed').textContent = `${yen(food.spent)} / ${yen(st.foodBudget)}`; $('heroDay').textContent = now && !over ? `1日${yen(food.perDay)}まで` : '';
   const pct = st.foodBudget ? Math.min(100, Math.max(0, food.spent / st.foodBudget * 100)) : 100;
   $('meterFill').style.width = `${pct}%`; $('meter').setAttribute('aria-label', `予算の${Math.round(pct)}%を使用`);
   document.body.classList.toggle('sub', view !== 'flow'); if (view === 'page') drawPage();
@@ -2036,9 +2036,8 @@ function draw() {
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
   const cardLines = () => D.cards.map((c) => line(c.name, c.next ? (c.late ? '銀行の残高が古いよ' : `${md(c.next)}ごろ引き落とし`) : '', yen(-c.total || 0), () => open({ card: c.id }), 'go'));
   const head = (name, sum) => el('p', { className: 'mhead' }, el('b', { textContent: name }), ...(sum === undefined ? [] : [el('span', { textContent: yen(sum) })])), wallets = D.accounts.filter((a) => a.type !== 'card');
-  $('accs').replaceChildren(...wallets.map((a) => line(a.name, '', a.balance === null ? '残高はまだ' : yen(a.balance), () => open({ acc: a.id }), 'go')), ...D.cards.map((c) => line(c.name, '', yen(-c.total || 0), () => open({ card: c.id }), 'go')));
+  $('accs').replaceChildren(...wallets.map((a) => line(a.name, '', a.balance === null ? '未入力' : yen(a.balance), () => open({ acc: a.id }), 'go')), ...D.cards.map((c) => line(c.name, '', yen(-c.total || 0), () => open({ card: c.id }), 'go')));
   $('assetTotal').textContent = D.assets === null ? '—' : yen(D.assets);
-  $('assetSub').textContent = D.assets === null ? '口座を押して、残高を入れてね' : wallets.some((a) => a.balance === null) ? '残高を入れた口座だけの合計' : '';
   $('lentBox').hidden = !D.lents.length; const owed = D.lents.reduce((n, t) => n + t.owed, 0);
   $('lents').replaceChildren(...(D.lents.length > 1 ? [head('合計', owed)] : []), ...D.lents.map((t) => line(shop(t), small(md(t.date), t.who, t.owed < t.lent && `${yen(t.lent)}のうち`, t.near.some((x) => Date.parse(x.date) - Date.parse(t.date) <= D.near * 86400000 && Math.abs(x.amount - t.owed) <= Math.max(100, Math.round(t.owed / 10))) && 'もう返ってきてるかも'), yen(t.owed), () => backForm(t), 'go')));
   $('assets').replaceChildren(...[['bank', '銀行'], ['invest', '証券'], ['pay', '電子マネー'], ['cash', '現金']].flatMap(([type, name]) => {
@@ -2058,14 +2057,14 @@ function draw() {
     el('button', { textContent: '同じもの', onclick: () => act('/api/same', { id: t.id, same: true }) }), el('button', { textContent: '別のもの', onclick: () => act('/api/same', { id: t.id, same: false }) }))));
 
   if (!$('settings').contains(document.activeElement)) { $('budget').value = st.foodBudget.toLocaleString('ja-JP'); $('eatOut').checked = st.includeEatingOut; }
-  $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${catName(r.category)}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('まだないよ。')]));
+  $('recs').replaceChildren(...(D.recs.length ? D.recs.map((r) => line(r.name, `毎月${r.day}日・${catName(r.category)}・${accName(r.src) || '口座なし'}`, yen(r.amount), () => recForm(r))) : [none('なし')]));
   if (document.activeElement !== $('buyDay')) $('buyDay').replaceChildren(...dayOpts()); $('planless').hidden = !D.planless; if (D.planless && !told) { told = true; $('fundFold').open = true; } $('recN').textContent = D.recs.length ? `${D.recs.length}件` : '';
   const auto = D.accounts.some((a) => a.id === 'rakutensec' && a.auto), funds = D.funds.filter((f) => !(auto && f.guess));
-  $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('まだないよ。')]));
-  $('inset').replaceChildren(...D.income.map((c) => { const lock = c === D.restIncome, r = line(c, lock ? 'まだ分けてない分' : '', '', lock ? null : () => inForm(c), lock ? '' : 'go'); r.dataset.sort = c; return lock ? r : swipe(r, () => confirm(inAsk(c)) && act('/api/income/delete', { name: c })); }));
-  $('catset').replaceChildren(...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => { const r = c === '未分類' ? line(c, 'まだ分けてない分', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return c === '未分類' || D.locked.includes(c) ? r : swipe(r, () => confirm(catAsk(c)) && act('/api/category/delete', { name: c })); }));
-  $('rules').replaceChildren(...D.moves.map((m) => el('div', { className: 'line' }, el('span', { textContent: `${m.name} → ${moveName(m.to)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/move/forget', { key: m.key }) }))), ...D.inRules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${r.category}(収入)` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/income/forget', { merchant: r.merchant }) }))), ...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : D.moves.length || D.inRules.length ? [] : [none('まだないよ。')]));
-  $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'まだないよ。' })]));
+  $('funds').replaceChildren(...(funds.length ? funds.map((f) => line(f.name, f.nav ? `${f.units.toLocaleString('ja-JP')}口・${md(f.date)}の値段 ${yen(f.nav)}` : `${f.units.toLocaleString('ja-JP')}口`, f.nav ? yen(f.value) : '—', () => fundForm(f))) : [none('なし')]));
+  $('inset').replaceChildren(...D.income.map((c) => { const lock = c === D.restIncome, r = line(c, '', '', lock ? null : () => inForm(c), lock ? '' : 'go'); r.dataset.sort = c; return lock ? r : swipe(r, () => confirm(inAsk(c)) && act('/api/income/delete', { name: c })); }));
+  $('catset').replaceChildren(...D.categories.filter((c) => c !== MOVES || D.movesUsed).map((c) => { const r = c === '未分類' ? line(c, '', '') : line(c, D.subs[c].join('、'), '', () => catForm(c), 'go'); if (c !== '未分類') r.dataset.sort = c; return c === '未分類' || D.locked.includes(c) ? r : swipe(r, () => confirm(catAsk(c)) && act('/api/category/delete', { name: c })); }));
+  $('rules').replaceChildren(...D.moves.map((m) => el('div', { className: 'line' }, el('span', { textContent: `${m.name} → ${moveName(m.to)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/move/forget', { key: m.key }) }))), ...D.inRules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${r.category}(収入)` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/income/forget', { merchant: r.merchant }) }))), ...(D.rules.length ? D.rules.map((r) => el('div', { className: 'line' }, el('span', { textContent: `${r.name} → ${catName(r.category)}` }), el('button', { className: 'del', textContent: '忘れる', onclick: () => act('/api/rule/delete', { merchant: r.merchant }) }))) : D.moves.length || D.inRules.length ? [] : [none('なし')]));
+  $('log').replaceChildren(...(D.log.length ? D.log.map((l) => el('li', { className: l.ok ? '' : 'bad', textContent: `${l.at} ${l.ok ? '' : '⚠ '}${l.text}` })) : [el('li', { className: 'note', textContent: 'なし' })]));
 }
 // 使ったお金を大カテゴリごとに円グラフで。大きい6つに色をつけて、残りは灰色の「ほか」にまとめる。押すと、まん中にその分が出る
 let slice = '';
@@ -2090,7 +2089,7 @@ function drawPie() {
   $('cats').replaceChildren(...(list.length ? list.map((c) => {
     const i = icon(c.name), r = line(c.name, small(pct(c.total), `${c.count}件`), yen(c.total), () => open({ month, cat: c.name }), 'go'); i.removeAttribute('stroke');
     r.prepend(el('span', { className: `dot-ic ${parts.find((p) => p.name === c.name)?.cls || 's0'}` }, i)); return r;
-  }) : [none('まだ何も入ってないよ。')]));
+  }) : [none('記録なし')]));
 }
 // 記録のしぼりこみ。大カテゴリだけでも、小カテゴリまででも選べる
 const NAMES = { '': 'すべて', '@move': '振替' };
@@ -2126,25 +2125,25 @@ function drawPage() {
   if (page.acc) return drawAcc(put);
   const m = D.months.find((x) => x.month === page.month) || { total: 0, cats: [] };
   if (!page.cat) {
-    return put(`${jpMonth(page.month)}の支出`, yen(m.total), '', '分類ごと', m.cats.length ? m.cats.map((c) => line(c.name, small(`${c.count}件`, m.total > 0 && c.total > 0 && `${Math.round(c.total / m.total * 100)}%`), yen(c.total), () => open({ month: page.month, cat: c.name }), 'go')) : [none('この月の支出はまだないよ。')]);
+    return put(`${jpMonth(page.month)}の支出`, yen(m.total), '', '分類ごと', m.cats.length ? m.cats.map((c) => line(c.name, small(`${c.count}件`, m.total > 0 && c.total > 0 && `${Math.round(c.total / m.total * 100)}%`), yen(c.total), () => open({ month: page.month, cat: c.name }), 'go')) : [none('記録なし')]);
   }
   const top = m.cats.find((c) => c.name === page.cat.split('/')[0]), sub = page.cat.includes('/'), cur = sub ? top?.subs.find((c) => c.name === page.cat) : top;
   const parts = !sub && top && (top.subs.length > 1 || !top.subs[0].name.endsWith('/')) ? [...top.subs.map((c) => line(c.name.split('/')[1] || '小カテゴリなし', small(`${c.count}件`, top.total > 0 && c.total > 0 && `${Math.round(c.total / top.total * 100)}%`), yen(c.total), () => open({ month: page.month, cat: c.name }), 'go')), el('h2', { textContent: '使った記録' })] : [];
   put(catName(page.cat), yen(cur?.total || 0), small(jpMonth(page.month), `${more.count}件`), parts.length ? '小カテゴリごと' : '使った記録', [...parts,
-    ...(more.count ? more.items.map((t) => txSwipe(t, line(shop(t), small(md(t.date), !sub && t.category.split('/')[1], accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t)))) : [none('この分類の記録はもうないよ。')]),
+    ...(more.count ? more.items.map((t) => txSwipe(t, line(shop(t), small(md(t.date), !sub && t.category.split('/')[1], accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t)))) : [none('記録なし')]),
     ...(more.count > more.items.length ? [none(`新しい${more.items.length}件だけ`)] : [])]);
 }
 function drawCard(put) {
   const sel = el('select', { onchange: () => { const id = sel.value; sel.blur(); act('/api/paybank', { card: page.card, id }); } }, ...options(D.accounts.filter((a) => a.type === 'bank').map((a) => [a.id, a.name]), more.bank));
   const rows = more.bills.flatMap((b) => [el('p', { className: 'mhead' }, el('b', { textContent: `${md(b.date)}ごろ引き落とし` }), el('span', { textContent: yen(b.total) })),
-    ...(b.late ? [none(`${accName(more.bank)}の残高が古いよ。CSVを入れるか、残高を直してね。`)] : []),
+    ...(b.late ? [none(`${accName(more.bank)}の残高が古いよ`)] : []),
     ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : catName(t.category), CANCELS[t.cancel], t.memo), yen(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
-  put(`${accName(page.card)}の使用分`, yen(-more.total || 0), 'まだ引き落とされてない分', '引き落としの日ごと', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('まだ引き落とされてない分はないよ。')])]);
+  put(`${accName(page.card)}の使用分`, yen(-more.total || 0), '', '引き落とし', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('なし')])]);
 }
 // 証券で、残高に足していない(足した)分の下に出す行
 function extraRow(a, t) {
   const plus = t.delta > 0, set = (on) => act('/api/extra', { account: a.id, id: t.id, on });
-  const [text, label, on] = { before: ['残高に入れてない', plus ? '残高に足す' : '残高から引く', true], on: [plus ? '残高に足したよ' : '残高から引いたよ', '戻す', false], done: ['入れ直した残高に入ってるよ', '', false] }[t.extra];
+  const [text, label, on] = { before: ['残高に入れてない', plus ? '残高に足す' : '残高から引く', true], on: [plus ? '残高に足したよ' : '残高から引いたよ', '戻す', false], done: ['残高に入ってるよ', '', false] }[t.extra];
   return el('p', { className: 'extra' }, el('span', { textContent: text }), ...(label ? [el('button', { type: 'button', textContent: label, ariaLabel: `${md(t.day)} ${yen(Math.abs(t.delta))} ${label}`, onclick: () => set(on) })] : []));
 }
 const LIKE = '値段は推定';
@@ -2159,7 +2158,7 @@ function fundRows() {
   const pick = auto && D.funds.some((f) => f.guess && f.name === D.tsumi) ? [field('カードで積み立ててる投信', sel), field('積立で買う日', el('select', { onchange: (e) => setDay(e.target) }, ...dayOpts()))] : [];
   pick.unshift(write); pick.push(...wait.map((s) => line(s.name, `${md(s.date)}に買った・${s.trade > D.today ? `${md(s.trade)}に約定の予定` : `${md(s.trade)}約定(予測)・値段待ち`}`, yen(s.yen), () => spotForm(s), 'go')));
   if (pick.length > 1 && !own.length) return [...pick, none('値段待ち'), el('h2', { textContent: '入出金' })];
-  if (!own.length) return [write, none('楽天証券の取引履歴のCSVを入れると、損益が出るよ。'), el('h2', { textContent: '入出金' })];
+  if (!own.length) return [write, none('なし'), el('h2', { textContent: '入出金' })];
   const cost = done.reduce((n, f) => n + f.cost, 0), g = done.reduce((n, f) => n + f.gain, 0);
   return [...pick, ...own.map((f) => line(f.name, small(`払った額 ${yen(f.cost)}`, `${f.lots.length}回`), f.nav ? yen(f.value) : '—', () => open({ acc: 'rakutensec', fund: f.id }), 'go', gainTag(f.gain, f.cost))),
     ...(done.length > 1 ? [line('投信の合計', `払った額 ${yen(cost)}`, yen(cost + g), null, 'sum', gainTag(g, cost))] : []), el('h2', { textContent: '入出金' })];
@@ -2178,12 +2177,11 @@ function drawShop(put) {
     rows.push(txSwipe(t, line(shop(t), small(md(t.date), catName(t.category), accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t))));
   }
   if (more.count > more.items.length) rows.push(none(`新しい${more.items.length}件だけ`));
-  put(page.shop, yen(more.total), `今までに${more.count}件`, '今までの履歴', rows.length ? rows : [none('このお店の記録はもうないよ。')]);
+  put(page.shop, yen(more.total), `今までに${more.count}件`, '今までの履歴', rows.length ? rows : [none('記録なし')]);
 }
 function drawAcc(put) {
   const a = D.accounts.find((x) => x.id === page.acc), rows = []; let mo = '';
   $('pEdit').textContent = a.balance === null || (a.auto && a.type !== 'pay') ? '残高を入れる' : '残高を直す'; $('pEdit').onclick = () => accForm(a);
-  if (more.items.some((t) => t.extra === 'before')) rows.push(none('残高に入ってない分だけ「残高に足す」を押してね。'));
   for (const t of more.items) {
     if (t.day.slice(0, 7) !== mo) { mo = t.day.slice(0, 7); const s = more.months[mo]; rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: `入 ${yen(s.in)}・出 ${yen(s.out)}` }))); }
     const other = accName(t.src === a.id ? t.dst : t.src);
@@ -2191,9 +2189,9 @@ function drawAcc(put) {
     rows.push(line(shop(t), small(t.day === t.date || a.id !== 'rakutensec' || t.src !== 'card' ? md(t.day) : `${md(t.date)}にカード払い → ${md(t.day)}約定`, what, t.plan && `${md(t.plan)}ごろに買う予定`, CANCELS[t.cancel], t.memo), signed(t.delta), () => txForm(t), t.delta > 0 ? 'plus' : ''));
     if (t.extra) rows.push(extraRow(a, t));
   }
-  if (!rows.length) rows.push(none('まだないよ。'));
+  if (!rows.length) rows.push(none('なし'));
   if (more.count > more.items.length) rows.push(el('button', { type: 'button', textContent: `もっと見る(あと${more.count - more.items.length}件)`, onclick: () => { accLimit += 100; load(true); } }));
-  put(a.name, a.balance === null ? '残高はまだ' : yen(a.balance), a.balance === null || a.type !== 'invest' ? '' : a.auto ? small(a.gain !== null && `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, plan(a)) : small(plan(a), a.gain !== null && `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, ''), a.id === 'rakutensec' ? '投信の損益' : '入出金', a.id === 'rakutensec' ? [...fundRows(), ...rows] : rows);
+  put(a.name, a.balance === null ? '未入力' : yen(a.balance), a.balance === null || a.type !== 'invest' ? '' : a.auto ? small(a.gain !== null && `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, plan(a)) : small(plan(a), a.gain !== null && `評価損益 ${gainText(a.gain, manyInvest() ? 0 : D.invest.cost)}`, ''), a.id === 'rakutensec' ? '投信の損益' : '入出金', a.id === 'rakutensec' ? [...fundRows(), ...rows] : rows);
 }
 // 返ってきた分は、払った口座から入った口座への振替として見せる。カードの使用分は払った全額のままなので、記録の中身(src)は空のまま
 const backText = (t) => (t.from && t.from !== t.dst ? `${accName(t.from) || '?'} → ${accName(t.dst) || '?'}` : `${accName(t.dst) || '口座なし'}に戻った分`);
@@ -2267,11 +2265,12 @@ async function linkForm(t) {
 function accForm(a) {
   const card = a?.type === 'card', name = input(a?.name), ahead = a?.id === 'rakutensec' && !a.auto && D.pending ? D.pending.amount : 0, bal = amountInput(a && a.balance !== null && !a.auto ? (card ? -a.balance : a.balance - ahead) : null);
   const type = el('select', {}, ...options([['bank', '銀行'], ['pay', '電子マネー'], ['cash', '現金'], ['invest', '証券']]));
+  if (a?.id === 'rakutensec' || a?.type === 'pay') bal.placeholder = '空なら記録から計算';
   const gain = amountInput(a && a.gain !== null ? Math.abs(a.gain) : null), sign = el('select', { ariaLabel: 'プラスかマイナスか' }, ...options([['1', 'プラス'], ['-1', 'マイナス']], a?.gain < 0 ? '-1' : '1')); // iPhoneの数字キーにマイナスがないので選ぶ形
   const gainBox = el('div', { className: 'gain' }, field('今のプラスマイナス', sign), field('その金額(円)', gain));
   (type.onchange = () => { gainBox.hidden = (a ? a.type : type.value) !== 'invest'; })();
   openForm(a ? a.name : '口座を追加', [field('名前', name), ...(a ? [] : [field('種類', type)]), field(card ? 'まだ引き落とされてない金額(円)' : a ? '今の残高(円)' : '今の残高(円)', bal), gainBox,
-    ...(a?.id === 'rakutensec' || a?.type === 'pay' ? [none(`空にすると記録から計算${a.type === 'invest' && D.pending ? `。これから買う${yen(D.pending.amount)}は入れないでね` : ''}`)] : [])],
+    ...(a?.id === 'rakutensec' && D.pending ? [none(`これから買う${yen(D.pending.amount)}は入れないでね`)] : [])],
   () => ['/api/account/save', { id: a?.id, name: name.value, type: type.value, balance: bal.value.trim() ? toInt(bal.value) : null, gain: gainBox.hidden || !gain.value.trim() ? null : toInt(gain.value) * Number(sign.value) || 0 }],
   a && !a.builtin && { ask: `${a.name}を削除する？記録は残るよ。`, path: '/api/account/delete', data: { id: a.id } });
 }
@@ -2280,7 +2279,7 @@ function spotForm(s) {
   const name = el('select', {}, ...options([...new Set([...D.spotNames, ...(s ? [s.name] : [])])].map((n) => [n, n]), s?.name)), amount = amountInput(s?.yen), date = input(s?.date || D.today, { type: 'date', max: D.today });
   const late = input('', { type: 'checkbox', checked: Boolean(s?.late) }), src = el('select', {}, ...options([...D.accounts.filter((a) => a.type === 'bank').map((a) => [a.id, a.name]), ['', 'ほかの所(楽天証券の残高に足す)'], ['inside', '楽天証券の残高にもう入ってるお金']], s ? s.src : 'rakuten'));
   const say = el('p', { className: 'note', role: 'status' });
-  const show = async () => { try { const p = await api('/api/predict', { name: name.value, date: date.value, late: late.checked }); say.textContent = `約定日の予測: ${p.trade.replaceAll('-', '/')}${p.order !== date.value ? `(${md(p.order)}の注文になるよ)` : ''}`; } catch { say.textContent = ''; } };
+  const show = async () => { try { const p = await api('/api/predict', { name: name.value, date: date.value, late: late.checked }); say.textContent = `約定日の予測: ${p.trade.replaceAll('-', '/')}${p.order !== date.value ? `(${md(p.order)}の注文)` : ''}`; } catch { say.textContent = ''; } };
   name.onchange = date.onchange = late.onchange = show; show();
   openForm(s ? '買った投信を直す' : '買った投信を書き込む', [field('投信', name), field('買った金額(円)', amount), field('買った日', date), el('label', { className: 'check' }, late, '15:30をすぎてから注文した'), field('お金の出どころ', src), say],
     () => ['/api/spot/save', { id: s?.id, name: name.value, amount: num(amount), date: date.value, late: late.checked, src: src.value }],
@@ -2294,7 +2293,7 @@ async function fundForm(f) {
   const flat = (s) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const show = () => { const hit = list.filter((x) => flat(x.name).includes(flat(q.value))); sel.replaceChildren(...options([['', hit.length ? `選んでね(${hit.length}本)` : '見つからないよ'], ...hit.map((x) => [x.code, x.name])], hit.length === 1 ? hit[0].code : '')); };
   q.oninput = show; show();
-  openForm(f ? f.name : '投信を追加', [...(f ? [] : [field('名前で探す', q), field('投信', sel)]), field('持ってる口数', units), field('毎月のカード積立額(円)。してなければ空', plan), none('カード積立の分は自動で増えるよ。')],
+  openForm(f ? f.name : '投信を追加', [...(f ? [] : [field('名前で探す', q), field('投信', sel)]), field('持ってる口数', units), field('毎月のカード積立額(円)', plan)],
     () => ['/api/fund/save', { id: f?.id, code: sel.value, units: num(units), plan: plan.value.trim() ? toInt(plan.value) || 0 : null }],
     f && { ask: `${f.name}を削除する？値段を自動で取らなくなるよ。残高はそのまま残るよ。`, path: '/api/fund/delete', data: { id: f.id } });
 }
@@ -2325,14 +2324,14 @@ function catForm(c) {
     draw(); sortable(list, (order) => run('/api/category/sort', { parent: c, list: order }));
     box.append(el('b', { textContent: '小カテゴリ' }), list, el('div', { className: 'addrow' }, add, el('button', { type: 'button', textContent: '追加', onclick: put })), err);
   }
-  openForm(c || '大カテゴリを追加', [field('名前', name), ...(lock ? [none('名前は変えられないよ。')] : []), ...(c ? [box] : [])],
+  openForm(c || '大カテゴリを追加', [field('名前', name), ...(c ? [box] : [])],
     () => (add.value.trim() ? ['/api/category/save', { parent: c, name: add.value }] : ['/api/category/save', { old: c, name: name.value }]), c && !lock && { ask: catAsk(c), path: '/api/category/delete', data: { name: c } }, null,
     c ? null : () => catForm(name.value.trim())); // 足したら、そのまま小カテゴリを足せるようにする
 }
 const inAsk = (c) => `「${c}」を削除する？${D.uses[c] ? `\n収入の記録${D.uses[c]}件は消えないで、「${D.restIncome}」に入るよ。` : ''}`;
 function inForm(c) {
   const name = input(c);
-  openForm(c || '収入の分類を追加', [field('名前', name), ...(c ? [none(`この分類の記録は${D.uses[c] || 0}件`)] : [])], () => ['/api/income/save', { old: c, name: name.value }], c && { ask: inAsk(c), path: '/api/income/delete', data: { name: c } });
+  openForm(c || '収入の分類を追加', [field('名前', name)], () => ['/api/income/save', { old: c, name: name.value }], c && { ask: inAsk(c), path: '/api/income/delete', data: { name: c } });
 }
 function subForm(c, s) {
   const name = input(s);
@@ -2408,8 +2407,8 @@ async function go(v) { view = v; only = side = ''; await load(true); scrollTo(0,
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { $('q').value = ''; go(b.dataset.view); }; });
 // 割り勘。人数を選ぶと、返してもらう分を計算する(割り切れない分は自分がもつ)。row(名前, 部品)=1行の作り方
 function makeSplit(amount, row, t) {
-  const sel = el('select', { className: 'plain', ariaLabel: '割り勘' }, ...options([['', 'しない'], ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => [String(n), `${n}人で割る(自分も入れて)`]), ['x', '返してもらう額を自分で入れる'], ['all', '全額立て替え']], t?.lent ? 'x' : ''));
-  const lent = amountInput(t?.lent || null), who = input(t?.who, { className: 'plain', placeholder: 'なくてもいいよ', maxLength: 50 }), mine = el('p', { className: 'note' });
+  const sel = el('select', { className: 'plain', ariaLabel: '割り勘' }, ...options([['', 'しない'], ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => [String(n), `${n}人で割る`]), ['x', '返してもらう額を自分で入れる'], ['all', '全額立て替え']], t?.lent ? 'x' : ''));
+  const lent = amountInput(t?.lent || null), who = input(t?.who, { className: 'plain', placeholder: '名前', maxLength: 50 }), mine = el('p', { className: 'note' });
   const rows = [row('もらう', lent, '円'), row('だれ', who)];
   const calc = (e) => {
     const n = toInt(amount.value) || 0, v = sel.value; rows.forEach((r) => { r.hidden = !v; });
@@ -2558,7 +2557,7 @@ function drawMail() {
   // 見てほしいものがある画面のボタンに、赤い点をつける
   const dot = (v, on, say) => { const b = document.querySelector(`.dock [data-view=${v}]`); b.classList.toggle('dot', on); if (on) b.title = say; else b.removeAttribute('title'); };
   dot('svc', !D.mail.connected, 'Gmailにつながってないよ'); dot('flow', D.unknown.length > 0 || D.same.length > 0, '確認してほしい記録があるよ');
-  $('mailText').textContent = D.mail.status || 'まだ確認してないよ';
+  $('mailText').textContent = D.mail.connected || D.mail.status !== 'Gmailにつながってないよ' ? D.mail.status : '';
   $('link').hidden = D.mail.connected; $('syncNow').hidden = !D.mail.connected;
 }
 $('syncNow').onclick = sync; $('link').onclick = () => K.login();

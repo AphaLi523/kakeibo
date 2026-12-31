@@ -41,7 +41,6 @@
   <div id="v-svc" class="grid" hidden>
     <section class="s-acc"><div class="hd"><h2>口座・カード</h2><button id="addAcc">口座を追加</button></div><div id="accs"></div></section>
     <section class="s-csv"><div class="hd"><h2>CSVを読み込む</h2><button id="pick" class="pri">CSVを選ぶ</button></div><input id="file" type="file" accept=".csv" multiple hidden><div id="uploaded" role="status"></div>
-      <details class="help"><summary>読み込めるCSV</summary><p class="note">楽天カード・PayPay・楽天銀行・ゆうちょ銀行・楽天証券(投資信託の取引履歴か保有商品一覧の「すべて」)</p></details>
       <details class="help"><summary>読み込みの記録</summary><ul id="log"></ul></details></section>
     <section class="fold"><details id="fundFold"><summary><h2>楽天証券の投信</h2></summary>
       <p id="planless" class="bad" hidden>投信を押して、毎月の積立額を入れてね。</p><div id="funds"></div>
@@ -53,7 +52,7 @@
     <form id="quick" class="wide" aria-label="入力する">
       <div class="pill" id="qKind"><button type="button" data-kind="out">支出</button><button type="button" data-kind="in">収入</button><button type="button" data-kind="move">振替</button></div>
       <div class="qrow"><label for="date">日付</label><button type="button" id="dPrev" class="step" aria-label="前の日">‹</button><span class="dbox"><b id="dText" aria-hidden="true"></b><input id="date" type="date"></span><button type="button" id="dNext" class="step" aria-label="次の日">›</button></div>
-      <div class="qrow"><label for="qName">メモ</label><input id="qName" class="plain" autocomplete="off" placeholder="お店・内容(なくてもいいよ)"></div>
+      <div class="qrow"><label for="qName">メモ</label><input id="qName" class="plain" autocomplete="off" placeholder="お店・内容"></div>
       <div class="qrow"><label for="amount" id="qLabel">支出</label><input id="amount" inputmode="numeric" autocomplete="off" placeholder="0"><span>円</span></div>
       <div class="qrow"><label for="quickSrc" id="qSrcLabel">払い方</label><select id="quickSrc" class="plain"></select></div>
       <div class="qrow" id="qDstRow" hidden><label for="quickDst">へ</label><select id="quickDst" class="plain"></select></div>
@@ -71,11 +70,11 @@
     <div id="sides" role="group" aria-label="収入と支出"><button type="button" data-side="">全部</button><button type="button" data-side="out">支出</button><button type="button" data-side="in">収入</button></div>
     <div class="find"><input id="q" type="search" placeholder="お店・メモで探す" aria-label="お店・メモで探す"><button type="button" id="fc" aria-haspopup="dialog"></button></div><p id="count" class="note"></p>
     <div id="items"></div>
-    <p id="empty" class="note">当てはまる記録はないよ。</p></section>
+    <p id="empty" class="note">記録なし</p></section>
   </div>
 
   <div id="v-asset" class="grid" hidden>
-    <section class="wide"><h2>全体の資産</h2><p id="assetTotal"></p><p id="assetSub" class="note"></p></section>
+    <section class="wide"><h2>全体の資産</h2><p id="assetTotal"></p></section>
     <section class="wide" id="lentBox" hidden><h2>返してもらうお金</h2><div id="lents"></div></section>
     <section class="wide"><h2>内訳</h2><div id="assets"></div></section>
   </div>
@@ -83,11 +82,11 @@
   <div id="v-set" class="grid" hidden>
     <section><h2>予算</h2><form id="settings"><label>食費の予算(1か月) <input id="budget" inputmode="numeric" autocomplete="off"></label>
       <label><input id="eatOut" type="checkbox"> 外食も食費に入れる</label><div class="row"><button class="pri">保存</button><span id="saved" role="status"></span></div></form></section>
-    <section class="fold"><details><summary><h2>支出の分類</h2></summary><p class="note">長押しで並べかえ・左スワイプで削除</p><div id="catset"></div><button id="addCat">分類を追加</button></details></section>
+    <section class="fold"><details><summary><h2>支出の分類</h2></summary><div id="catset"></div><button id="addCat">分類を追加</button></details></section>
     <section class="fold"><details><summary><h2>収入の分類</h2></summary><div id="inset"></div><button id="addIn">分類を追加</button></details></section>
-    <section class="fold"><details><summary><h2>バックアップ・鍵</h2></summary><p class="note">記録はこの端末の中だけ。たまに書き出してね。</p><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></details></section>
+    <section class="fold"><details><summary><h2>バックアップ・鍵</h2></summary><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></details></section>
     <section class="fold"><details><summary><h2>覚えたお店</h2></summary><div id="rules"></div></details></section>
-    <p class="note wide">アプリの版: c618</p>
+    <p class="note wide">アプリの版: dbcc</p>
   </div>
 </main>
 <nav class="dock" aria-label="画面">
