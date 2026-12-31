@@ -1099,11 +1099,11 @@ class Ledger {
   own(t) { const o = t.cancels ? this.d.tx.find((x) => x.id === t.cancels) : null; return own({ get: () => o })(t); }
   sorted() { return [...this.d.tx].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1)); }
   // noBill: カードの引き落とし(銀行→カード)と、割り勘で返ってきた分を出さない(返ってきた分は、検索したときは出す)。使った分はもう出ているため。「振替」でしぼったときは出す
-  search({ q = '', category = '', month = '', noBill = '', kind = '' }) { // kind: out=支出だけ / in=収入だけ
+  search({ q = '', category = '', month = '', noBill = '', kind = '', day = '' }) { // kind: out=支出だけ / in=収入だけ。day: その日だけ
     must(!month || validMonth(month), '月がおかしいよ');
     const k = C.norm(q);
     const l = this.sorted().filter((t) => !(noBill && category !== '@move' && t.kind === 'move' && (this.isCard(t.dst) || (t.back && !k))) && (k ? C.norm(t.merchant + t.memo + (t.who || '')).includes(k) : !month || t.date.startsWith(month))
-      && (!kind || t.kind === kind) && (!category || (kind === 'in' ? t.category === category : category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && (category.endsWith('/') ? t.category === category.slice(0, -1) : t.category === category || C.big(t.category) === category))));
+      && (!day || t.date === day) && (!kind || t.kind === kind) && (!category || (kind === 'in' ? t.category === category : category === '@in' ? t.kind === 'in' : category === '@move' ? t.kind === 'move' : t.kind === 'out' && (category.endsWith('/') ? t.category === category.slice(0, -1) : t.category === category || C.big(t.category) === category))));
     return { count: l.length, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
   isCard(id) { return this.d.accounts.some((a) => a.id === id && a.type === 'card'); }
@@ -1210,6 +1210,7 @@ class Ledger {
     return {
       month, today, settings: s, categories: this.categories(), subs: this.d.subs, uses: this.d.tx.reduce((o, t) => { if (t.category) o[t.category] = (o[t.category] || 0) + 1; return o; }, {}), moves: this.d.moves, movesUsed: [...this.d.tx, ...this.d.recs].some((t) => (t.category || '').split('/')[0] === '現金・カード'), fixedSubs: C.EATOUT, locked: C.LOCKED, income: this.d.income, restIncome: REST, near: NEAR, splits: this.d.tx.some((t) => t.lent || t.back),
       total: out, incomeTotal: income, net: income - out, pace: this.pace(month, today),
+      days: this.d.tx.reduce((o, t) => { if (t.kind !== 'move' && t.date.startsWith(month)) (o[t.date] ??= { out: 0, in: 0 })[t.kind] += mine(t); return o; }, {}), // カレンダー用
       food: { spent, remaining, daysLeft, perDay: daysLeft ? Math.max(0, Math.floor(remaining / daysLeft)) : null },
       unsorted: by['未分類'] || 0, unknown: this.unknown(),
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
@@ -1963,6 +1964,7 @@ const toInt = (s) => { const t = String(s).normalize('NFKC').replace(/[,\s円¥]
 const md = (s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
 let side = ''; // 記録で見るもの(''=全部 / out=支出 / in=収入)
 let only = ''; // 収支の記録を、どの分類にしぼっているか
+let calDay = ''; // カレンダーで選んだ日
 let month = '', D = null, view = 'home', last = '';
 // 別の画面。{ acc: 口座 } / { acc, fund: 投信 } / { card: カード } / { month } / { month, cat }。more=その画面に出す記録
 let page = {}, accLimit = 50, more = null;
@@ -1983,12 +1985,14 @@ async function load(force) {
     const d = await api(`/api/summary${month ? `?month=${month}` : ''}`);
     const first = !D; D = d; month = d.month;
     const list = view === 'flow' ? await api(`/api/search?${query()}`) : null;
+    if (!calDay.startsWith(month)) calDay = d.today.startsWith(month) ? d.today : '';
+    const byDay = view === 'flow' && flow === 'cal' ? await dayList() : null;
     if (view === 'page' && page.acc && !d.accounts.some((a) => a.id === page.acc)) view = page.from || 'home'; // 消した口座
     more = view !== 'page' ? null : page.shop ? await api(`/api/shop?${new URLSearchParams({ name: page.shop })}`) : page.card ? await api(`/api/card?${new URLSearchParams({ id: page.card })}`) : page.acc ? await api(`/api/history?${new URLSearchParams({ account: page.acc, limit: accLimit })}`) : page.cat ? await api(`/api/search?${new URLSearchParams({ month: page.month, category: page.cat })}`) : null;
-    const s = JSON.stringify([d, list, view, page, more]);
+    const s = JSON.stringify([d, list, view, page, more, byDay]);
     if (!force && s === last) return;
     last = s; if (first) $('date').value = d.today;
-    draw(); if (list) drawList(list);
+    draw(); if (list) drawList(list); if (byDay) drawDay(byDay);
   } catch (e) { fail(e); }
 }
 
@@ -2117,7 +2121,7 @@ function drawOnly() {
 let told = false; // 積立の知らせで、1回だけ開いておく
 // 収支の中の切りかえ(記録・分類・月ごと)
 let flow = 'list';
-function drawFlow() { for (const b of $('flowTabs').children) { const on = b.dataset.flow === flow; b.ariaPressed = String(on); $(`f-${b.dataset.flow}`).hidden = !on; b.onclick = () => { flow = b.dataset.flow; drawFlow(); }; } drawOnly(); }
+function drawFlow() { for (const b of $('flowTabs').children) { const on = b.dataset.flow === flow; b.ariaPressed = String(on); $(`f-${b.dataset.flow}`).hidden = !on; b.onclick = async () => { flow = b.dataset.flow; if (flow === 'cal') { drawCal(); drawDay(await dayList()); } drawFlow(); }; } if (flow === 'cal') drawCal(); drawOnly(); }
 // 画面を切りかえる。iPhoneの「戻る」の動きでも帰れるように、ブラウザの履歴に1つずつ足す(y=戻ったときの位置)
 async function open(to) {
   to.from = view === 'page' ? page.from : view; page = to; // from: 戻ったときに出す画面
@@ -2217,15 +2221,38 @@ function drawList({ count, items }) {
   const all = Boolean($('q').value.trim());
   $('count').textContent = all || only || count > items.length ? `${only ? `${NAMES[only] ?? catName(only)}・` : ''}${all ? '全部の月から' : ''}${count}件${count > items.length ? `(新しい${items.length}件を表示)` : ''}` : '';
   $('empty').hidden = count > 0;
+  $('items').replaceChildren(...recRows(items, all));
+}
+// 記録の行。日が変わるところに日付を出す(one: 1日分だけのときは出さない)
+const wday = (d) => '日月火水木金土'[new Date(`${d}T00:00`).getDay()];
+function recRows(items, all, one) {
   let day = '';
-  $('items').replaceChildren(...items.flatMap((t) => {
-    const name = shop(t), move = t.kind === 'move', head = t.date === day ? [] : [el('p', { className: 'mhead', textContent: `${all ? t.date.replaceAll('-', '/') : md(t.date)}(${'日月火水木金土'[new Date(`${t.date}T00:00`).getDay()]})` })]; day = t.date;
+  return items.flatMap((t) => {
+    const name = shop(t), move = t.kind === 'move', head = one || t.date === day ? [] : [el('p', { className: 'mhead', textContent: `${all ? t.date.replaceAll('-', '/') : md(t.date)}(${wday(t.date)})` })]; day = t.date;
     // 左の絵を押すと分類、ほかを押すと記録を直す
     const pic = t.category === '未分類' ? el('b', { textContent: '？' }) : icon(move ? MOVES : t.category.split('/')[0]);
     const cat = move ? el('span', { className: 'ic' }, pic) : el('button', { type: 'button', className: 'ic', ariaLabel: `${name}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', onclick: () => openCats({ value: t.category, title: name, ...(t.kind === 'in' ? { income: true } : { move: moveOf(t) }), done: (category) => act('/api/category', { id: t.id, category }) }) }, pic);
     const where = t.back ? backText(t) : move ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
     return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(t.back ? '割り勘の振替' : move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), `${t.kind === 'in' ? '+' : ''}${yen(t.kind === 'out' ? t.own : t.amount)}`, () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
+  });
+}
+
+// ---- カレンダー ----
+const dayList = async () => (calDay ? api(`/api/search?${new URLSearchParams({ day: calDay, noBill: 1 })}`) : { items: [] });
+const tiny = (n) => (Math.abs(n) < 100000 ? n.toLocaleString('ja-JP') : `${Math.round(n / 1000) / 10}万`).replace('-', '−'); // せまいマスに入る形
+function drawCal() {
+  const [y, m] = month.split('-').map(Number), size = new Date(y, m, 0).getDate(), blank = new Date(y, m - 1, 1).getDay();
+  $('cal').replaceChildren(...[...'日月火水木金土'].map((w) => el('span', { className: 'w', textContent: w })), ...Array.from({ length: size }, (_, i) => {
+    const date = `${month}-${String(i + 1).padStart(2, '0')}`, v = D.days[date] || { out: 0, in: 0 };
+    const b = el('button', { type: 'button', ariaPressed: String(date === calDay), ariaLabel: small(`${md(date)}(${wday(date)})`, v.out && `支出${yen(v.out)}`, v.in && `収入${yen(v.in)}`), onclick: async () => {
+      calDay = date; for (const x of $('cal').querySelectorAll('button')) x.ariaPressed = String(x === b); drawDay(await dayList());
+    } }, el('b', { textContent: i + 1 }), el('small', { textContent: v.out ? tiny(v.out) : '' }), el('small', { className: 'up', textContent: v.in ? `+${tiny(v.in)}` : '' }));
+    if (date === D.today) b.setAttribute('aria-current', 'date'); if (!i) b.style.gridColumnStart = blank + 1; return b;
   }));
+}
+function drawDay({ items }) {
+  const v = D.days[calDay] || { out: 0, in: 0 }; $('dayBox').hidden = !calDay; if (!calDay) return;
+  $('dayBox').replaceChildren(el('p', { className: 'mhead' }, el('b', { textContent: `${md(calDay)}(${wday(calDay)})` }), el('span', { textContent: small(v.out && `支出 ${yen(v.out)}`, v.in && `収入 ${yen(v.in)}`) })), ...(items.length ? recRows(items, false, true) : [none('記録なし')]));
 }
 
 const txAsk = (t) => `${md(t.date)} ${shop(t)} ${yen(t.amount)} を削除する？元に戻せないよ。`;
