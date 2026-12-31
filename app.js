@@ -2001,6 +2001,7 @@ const options = (list, value) => list.map(([v, n]) => el('option', { value: v, t
 const accOpts = (value, blank = '選ばない') => options([['', blank], ...D.accounts.map((a) => [a.id, a.name])], value);
 const signed = (n) => `${n > 0 ? '+' : ''}${yen(n)}`;
 const spent = (n) => signed(-n || 0); // 支出は「−」。返金は「+」になる
+const tone = (v) => (/^[−-]/.test(v) ? 'minus' : v.startsWith('+') ? 'plus' : ''); // マイナスは赤、プラスは緑
 const accName = (id) => D.accounts.find((a) => a.id === id)?.name || '';
 const cashId = () => (D.accounts.find((a) => a.id === 'cash') || D.accounts.find((a) => a.type === 'cash'))?.id || ''; // 手で入れる支出は、はじめから現金にしておく
 const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts); sel.value = v; if (sel.selectedIndex < 0) sel.selectedIndex = 0; };
@@ -2021,7 +2022,7 @@ function bars(box, rows, click) {
   }) : [none('記録なし')]));
 }
 // under: 金額の下に小さく出すもの(評価損益)
-const line = (name, sub, value, onclick, cls = '', under = null) => el(onclick ? 'button' : 'div', { className: `line ${cls}`, onclick }, el('span', { textContent: name }, ...(sub ? [el('small', { textContent: sub })] : [])), el('b', { textContent: value }, ...(under ? [under] : [])));
+const line = (name, sub, value, onclick, cls = '', under = null) => el(onclick ? 'button' : 'div', { className: `line ${cls}`, onclick }, el('span', { textContent: name }, ...(sub ? [el('small', { textContent: sub })] : [])), el('b', { className: tone(value), textContent: value }, ...(under ? [under] : [])));
 
 const small = (...a) => a.filter(Boolean).join('・');
 // まだ買っていない積立。残高にはもう入っている
@@ -2051,7 +2052,7 @@ function draw() {
   document.querySelectorAll('[data-view]').forEach((b) => (b.dataset.view === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
 
   $('trio').replaceChildren(...[['使ったお金', yen(D.total)], ['収入', yen(D.incomeTotal)], ['収支', `${D.net > 0 ? '+' : ''}${yen(D.net)}`],
-    ].map(([a, b]) => el('div', {}, el('dt', { textContent: a }), el('dd', { textContent: b }))));
+    ].map(([a, b]) => el('div', {}, el('dt', { textContent: a }), el('dd', { className: tone(b), textContent: b }))));
   $('diff').hidden = D.pace === null; $('diff').textContent = `生活費 いつもより ${D.pace > 0 ? '+' : ''}${yen(D.pace)}`;
   drawPie();
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
@@ -2156,7 +2157,7 @@ function drawPage() {
 }
 function drawCard(put) {
   const sel = el('select', { onchange: () => { const id = sel.value; sel.blur(); act('/api/paybank', { card: page.card, id }); } }, ...options(D.accounts.filter((a) => a.type === 'bank').map((a) => [a.id, a.name]), more.bank));
-  const rows = more.bills.flatMap((b) => [el('p', { className: 'mhead' }, el('b', { textContent: `${md(b.date)}ごろ引き落とし` }), el('span', { textContent: spent(b.total) })),
+  const rows = more.bills.flatMap((b) => [el('p', { className: 'mhead' }, el('b', { textContent: `${md(b.date)}ごろ引き落とし` }), el('span', { className: tone(spent(b.total)), textContent: spent(b.total) })),
     ...(b.late ? [none(`${accName(more.bank)}の残高が古いよ`)] : []),
     ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : catName(t.category), CANCELS[t.cancel], t.memo), spent(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
   put(`${accName(page.card)}の使用分`, yen(-more.total || 0), '', '引き落とし', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('なし')])]);
@@ -2207,7 +2208,7 @@ function drawAcc(put) {
     if (t.day.slice(0, 7) !== mo) { mo = t.day.slice(0, 7); const s = more.months[mo]; rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: `入 ${yen(s.in)}・出 ${yen(s.out)}` }))); }
     const other = accName(t.src === a.id ? t.dst : t.src);
     const what = t.back ? `割り勘の振替・${backText(t)}` : t.kind === 'move' ? (other ? `${other}${t.delta < 0 ? 'へ' : 'から'}` : '振替') : catName(t.category);
-    rows.push(line(shop(t), small(t.day === t.date || a.id !== 'rakutensec' || t.src !== 'card' ? md(t.day) : `${md(t.date)}にカード払い → ${md(t.day)}約定`, what, t.plan && `${md(t.plan)}ごろに買う予定`, CANCELS[t.cancel], t.memo), signed(t.delta), () => txForm(t), t.delta > 0 ? 'plus' : ''));
+    rows.push(line(shop(t), small(t.day === t.date || a.id !== 'rakutensec' || t.src !== 'card' ? md(t.day) : `${md(t.date)}にカード払い → ${md(t.day)}約定`, what, t.plan && `${md(t.plan)}ごろに買う予定`, CANCELS[t.cancel], t.memo), signed(t.delta), () => txForm(t)));
     if (t.extra) rows.push(extraRow(a, t));
   }
   if (!rows.length) rows.push(none('なし'));
@@ -2234,7 +2235,7 @@ function recRows(items, all, one) {
     const pic = t.category === '未分類' ? el('b', { textContent: '？' }) : icon(move ? MOVES : t.category.split('/')[0]);
     const cat = move ? el('span', { className: 'ic' }, pic) : el('button', { type: 'button', className: 'ic', ariaLabel: `${name}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', onclick: () => openCats({ value: t.category, title: name, ...(t.kind === 'in' ? { income: true } : { move: moveOf(t) }), done: (category) => act('/api/category', { id: t.id, category }) }) }, pic);
     const where = t.back ? backText(t) : move ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
-    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(t.back ? '割り勘の振替' : move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), t.kind === 'out' ? spent(t.own) : t.kind === 'in' ? signed(t.amount) : yen(t.amount), () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
+    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(t.back ? '割り勘の振替' : move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), t.kind === 'out' ? spent(t.own) : t.kind === 'in' ? signed(t.amount) : yen(t.amount), () => txForm(t))))];
   });
 }
 
@@ -2247,13 +2248,13 @@ function drawCal() {
     const date = `${month}-${String(i + 1).padStart(2, '0')}`, v = D.days[date] || { out: 0, in: 0 };
     const b = el('button', { type: 'button', ariaPressed: String(date === calDay), ariaLabel: small(`${md(date)}(${wday(date)})`, v.out && `支出${spent(v.out)}`, v.in && `収入${signed(v.in)}`), onclick: async () => {
       calDay = date; for (const x of $('cal').querySelectorAll('button')) x.ariaPressed = String(x === b); drawDay(await dayList());
-    } }, el('b', { textContent: i + 1 }), el('small', { textContent: v.out ? tiny(-v.out) : '' }), el('small', { className: 'up', textContent: v.in ? tiny(v.in) : '' }));
+    } }, el('b', { textContent: i + 1 }), ...[v.out ? tiny(-v.out) : '', v.in ? tiny(v.in) : ''].map((n) => el('small', { className: tone(n), textContent: n })));
     if (date === D.today) b.setAttribute('aria-current', 'date'); if (!i) b.style.gridColumnStart = blank + 1; return b;
   }));
 }
 function drawDay({ items }) {
   const v = D.days[calDay] || { out: 0, in: 0 }; $('dayBox').hidden = !calDay; if (!calDay) return;
-  $('dayBox').replaceChildren(el('p', { className: 'mhead' }, el('b', { textContent: `${md(calDay)}(${wday(calDay)})` }), el('span', { textContent: small(v.out && `支出 ${spent(v.out)}`, v.in && `収入 ${signed(v.in)}`) })), ...(items.length ? recRows(items, false, true) : [none('記録なし')]));
+  $('dayBox').replaceChildren(el('p', { className: 'mhead' }, el('b', { textContent: `${md(calDay)}(${wday(calDay)})` }), el('span', {}, ...[v.out && ['支出', spent(v.out)], v.in && ['収入', signed(v.in)]].filter(Boolean).flatMap(([k, n], i) => [`${i ? '・' : ''}${k} `, el('span', { className: tone(n), textContent: n })]))), ...(items.length ? recRows(items, false, true) : [none('記録なし')]));
 }
 
 const txAsk = (t) => `${md(t.date)} ${shop(t)} ${yen(t.amount)} を削除する？元に戻せないよ。`;
