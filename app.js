@@ -259,6 +259,8 @@ M['ledger'] = (module) => {
 const C = require('./classify');
 const { predict } = require('./calendar');
 
+// 毎日の使い方とは別の支出(払う日が決まっているもの、たまにしかない大きなもの)
+const NOTDAILY = ['住宅', '水道・光熱費', '通信費', '保険', '税・社会保障', '特別な支出', '投資', '自動車/自動車保険', '自動車/自動車税', '自動車/自動車ローン', '自動車/車検・整備'];
 const EV = { manual: 1, flash: 2, final: 4, cardcsv: 8, paypay: 16, bank: 32, rec: 64, old: 128 }; // どこから来た記録か
 const STATEMENT = EV.cardcsv | EV.paypay | EV.bank;
 const ACCOUNTS = [['card', '楽天カード', 'card'], ['paypay', 'PayPay残高', 'pay'], ['paypaycard', 'PayPayカード', 'card'], ['rakuten', '楽天銀行', 'bank'], ['yucho', 'ゆうちょ銀行', 'bank'], ['rakutensec', '楽天証券', 'invest'], ['cash', '現金', 'cash']];
@@ -1168,6 +1170,21 @@ class Ledger {
     for (const t of l) { const m = t.date.slice(0, 7); months[m] = (months[m] || 0) + mine(t); }
     return { count: l.length, total: l.reduce((n, t) => n + mine(t), 0), months, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
+  // いつもよりどれだけ多く(少なく)使っているか。ふだんの支出だけを見て、前の3か月の「1日あたり」のまん中の値 × 過ぎた日数と比べる。
+  // 家賃や大きな買い物など(NOTDAILY と「毎月の支払い」)は、払う日や月で大きくずれるので入れない。比べる月がなければ null
+  pace(month, today) {
+    const mine = own(new Map(this.d.tx.map((t) => [t.id, t]))), bills = new Set(this.d.recs.map((r) => C.shopKey(r.name)).filter(Boolean));
+    const l = this.d.tx.filter((t) => t.kind === 'out' && t.date <= today), start = l.reduce((m, t) => (t.date < m ? t.date : m), '9999'), [y, m] = month.split('-').map(Number);
+    const daily = l.filter((t) => !(t.ev & EV.rec) && !bills.has(C.shopKey(t.merchant)) && !NOTDAILY.some((c) => t.category === c || t.category.startsWith(`${c}/`)));
+    const sum = (mo) => daily.reduce((n, t) => (t.date.startsWith(mo) ? n + mine(t) : n), 0), size = (i) => new Date(y, m - i, 0).getDate();
+    const rates = [1, 2, 3].flatMap((i) => {
+      const mo = ymd(new Date(y, m - 1 - i, 1)).slice(0, 7), days = start.startsWith(mo) ? size(i) - Number(start.slice(8)) + 1 : size(i); // 使い始めの月は、始めた日から数える
+      return days >= 7 && daily.some((t) => t.date.startsWith(mo)) ? [sum(mo) / days] : [];
+    }).sort((a, b) => a - b);
+    if (!rates.length || month > today.slice(0, 7)) return null;
+    const usual = (rates[(rates.length - 1) >> 1] + rates[rates.length >> 1]) / 2;
+    return Math.round(sum(month) - usual * (today.startsWith(month) ? Number(today.slice(8)) : size(0)));
+  }
   summary(month, now = new Date()) {
     must(validMonth(month), '月がおかしいよ');
     const s = { ...this.d.settings }, today = ymd(now), current = today.slice(0, 7) === month;
@@ -1192,7 +1209,7 @@ class Ledger {
     const cards = this.d.accounts.filter((a) => a.type === 'card').map((a) => { const u = this.cardUse(a.id, now); return { id: a.id, name: a.name, total: u.total, next: u.bills[0]?.date || '', late: u.bills.some((b) => b.late) }; });
     return {
       month, today, settings: s, categories: this.categories(), subs: this.d.subs, uses: this.d.tx.reduce((o, t) => { if (t.category) o[t.category] = (o[t.category] || 0) + 1; return o; }, {}), moves: this.d.moves, movesUsed: [...this.d.tx, ...this.d.recs].some((t) => (t.category || '').split('/')[0] === '現金・カード'), fixedSubs: C.EATOUT, locked: C.LOCKED, income: this.d.income, restIncome: REST, near: NEAR, splits: this.d.tx.some((t) => t.lent || t.back),
-      total: out, incomeTotal: income, net: income - out, previous: sum('out', back(1), current ? today.slice(8) : '31'),
+      total: out, incomeTotal: income, net: income - out, pace: this.pace(month, today),
       food: { spent, remaining, daysLeft, perDay: daysLeft ? Math.max(0, Math.floor(remaining / daysLeft)) : null },
       unsorted: by['未分類'] || 0, unknown: this.unknown(),
       byCategory: Object.entries(by).map(([name, v]) => ({ name, total: v })).sort((a, b) => b.total - a.total),
@@ -2028,10 +2045,9 @@ function draw() {
   for (const v of ['svc', 'home', 'flow', 'asset', 'set', 'page']) $(`v-${v}`).hidden = v !== view;
   document.querySelectorAll('[data-view]').forEach((b) => (b.dataset.view === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
 
-  const diff = D.total - D.previous;
   $('trio').replaceChildren(...[['使ったお金', yen(D.total)], ['収入', yen(D.incomeTotal)], ['収支', `${D.net > 0 ? '+' : ''}${yen(D.net)}`],
     ].map(([a, b]) => el('div', {}, el('dt', { textContent: a }), el('dd', { textContent: b }))));
-  $('diff').hidden = !D.previous; $('diff').textContent = `${now ? '先月同日' : '前月比'} ${diff > 0 ? '+' : ''}${yen(diff)}`;
+  $('diff').hidden = D.pace === null; $('diff').textContent = `生活費 いつもより ${D.pace > 0 ? '+' : ''}${yen(D.pace)}`;
   drawPie();
   bars($('months'), D.months.map((m) => ({ name: `${m.month.slice(0, 4)}/${Number(m.month.slice(5))}`, value: m.total, key: m.month })), (_, r) => open({ month: r.key }));
   const cardLines = () => D.cards.map((c) => line(c.name, c.next ? (c.late ? '銀行の残高が古いよ' : `${md(c.next)}ごろ引き落とし`) : '', yen(-c.total || 0), () => open({ card: c.id }), 'go'));
