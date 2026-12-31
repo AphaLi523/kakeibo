@@ -2000,6 +2000,7 @@ async function load(force) {
 const options = (list, value) => list.map(([v, n]) => el('option', { value: v, textContent: n, selected: v === value }));
 const accOpts = (value, blank = '選ばない') => options([['', blank], ...D.accounts.map((a) => [a.id, a.name])], value);
 const signed = (n) => `${n > 0 ? '+' : ''}${yen(n)}`;
+const spent = (n) => signed(-n || 0); // 支出は「−」。返金は「+」になる
 const accName = (id) => D.accounts.find((a) => a.id === id)?.name || '';
 const cashId = () => (D.accounts.find((a) => a.id === 'cash') || D.accounts.find((a) => a.type === 'cash'))?.id || ''; // 手で入れる支出は、はじめから現金にしておく
 const keep = (sel, opts) => { const v = sel.value; sel.replaceChildren(...opts); sel.value = v; if (sel.selectedIndex < 0) sel.selectedIndex = 0; };
@@ -2150,14 +2151,14 @@ function drawPage() {
   const top = m.cats.find((c) => c.name === page.cat.split('/')[0]), sub = page.cat.includes('/'), cur = sub ? top?.subs.find((c) => c.name === page.cat) : top;
   const parts = !sub && top && (top.subs.length > 1 || !top.subs[0].name.endsWith('/')) ? [...top.subs.map((c) => line(c.name.split('/')[1] || '小カテゴリなし', small(`${c.count}件`, top.total > 0 && c.total > 0 && `${Math.round(c.total / top.total * 100)}%`), yen(c.total), () => open({ month: page.month, cat: c.name }), 'go')), el('h2', { textContent: '使った記録' })] : [];
   put(catName(page.cat), yen(cur?.total || 0), small(jpMonth(page.month), `${more.count}件`), parts.length ? '小カテゴリごと' : '使った記録', [...parts,
-    ...(more.count ? more.items.map((t) => txSwipe(t, line(shop(t), small(md(t.date), !sub && t.category.split('/')[1], accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t)))) : [none('記録なし')]),
+    ...(more.count ? more.items.map((t) => txSwipe(t, line(shop(t), small(md(t.date), !sub && t.category.split('/')[1], accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), spent(t.own), () => txForm(t)))) : [none('記録なし')]),
     ...(more.count > more.items.length ? [none(`新しい${more.items.length}件だけ`)] : [])]);
 }
 function drawCard(put) {
   const sel = el('select', { onchange: () => { const id = sel.value; sel.blur(); act('/api/paybank', { card: page.card, id }); } }, ...options(D.accounts.filter((a) => a.type === 'bank').map((a) => [a.id, a.name]), more.bank));
-  const rows = more.bills.flatMap((b) => [el('p', { className: 'mhead' }, el('b', { textContent: `${md(b.date)}ごろ引き落とし` }), el('span', { textContent: yen(b.total) })),
+  const rows = more.bills.flatMap((b) => [el('p', { className: 'mhead' }, el('b', { textContent: `${md(b.date)}ごろ引き落とし` }), el('span', { textContent: spent(b.total) })),
     ...(b.late ? [none(`${accName(more.bank)}の残高が古いよ`)] : []),
-    ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : catName(t.category), CANCELS[t.cancel], t.memo), yen(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
+    ...b.items.map((t) => line(shop(t), small(md(t.date), accName(t.src || t.dst), t.kind === 'move' ? (accName(t.dst) ? `${accName(t.dst)}へ` : '振替') : catName(t.category), CANCELS[t.cancel], t.memo), spent(t.kind === 'in' ? -t.amount : t.amount), () => txForm(t)))]);
   put(`${accName(page.card)}の使用分`, yen(-more.total || 0), '', '引き落とし', [field('引き落としの口座', sel), ...(rows.length ? rows : [none('なし')])]);
 }
 // 証券で、残高に足していない(足した)分の下に出す行
@@ -2194,7 +2195,7 @@ function drawShop(put) {
   $('pEdit').hidden = !t0; $('pEdit').textContent = '分類を選ぶ'; $('pEdit').onclick = () => openCats({ value: t0.category, title: page.shop, move: moveOf(t0), done: (category) => act('/api/category', { id: t0.id, category }) });
   for (const t of more.items) {
     if (t.date.slice(0, 7) !== mo) { mo = t.date.slice(0, 7); rows.push(el('p', { className: 'mhead' }, el('b', { textContent: jpMonth(mo) }), el('span', { textContent: yen(more.months[mo]) }))); }
-    rows.push(txSwipe(t, line(shop(t), small(md(t.date), catName(t.category), accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), yen(t.own), () => txForm(t))));
+    rows.push(txSwipe(t, line(shop(t), small(md(t.date), catName(t.category), accName(t.src), CANCELS[t.cancel], lentText(t), t.memo), spent(t.own), () => txForm(t))));
   }
   if (more.count > more.items.length) rows.push(none(`新しい${more.items.length}件だけ`));
   put(page.shop, yen(more.total), `今までに${more.count}件`, '今までの履歴', rows.length ? rows : [none('記録なし')]);
@@ -2233,26 +2234,26 @@ function recRows(items, all, one) {
     const pic = t.category === '未分類' ? el('b', { textContent: '？' }) : icon(move ? MOVES : t.category.split('/')[0]);
     const cat = move ? el('span', { className: 'ic' }, pic) : el('button', { type: 'button', className: 'ic', ariaLabel: `${name}の分類、${catName(t.category)}。変える`, ariaHasPopup: 'dialog', onclick: () => openCats({ value: t.category, title: name, ...(t.kind === 'in' ? { income: true } : { move: moveOf(t) }), done: (category) => act('/api/category', { id: t.id, category }) }) }, pic);
     const where = t.back ? backText(t) : move ? `${accName(t.src) || '?'} → ${accName(t.dst) || '?'}` : accName(t.kind === 'in' ? t.dst : t.src);
-    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(t.back ? '割り勘の振替' : move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), `${t.kind === 'in' ? '+' : ''}${yen(t.kind === 'out' ? t.own : t.amount)}`, () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
+    return [...head, txSwipe(t, el('div', { className: 'rec' }, cat, line(name, small(t.back ? '割り勘の振替' : move ? '振替' : catName(t.category), where, t.status === '速報' && '速報', CANCELS[t.cancel], lentText(t), t.lent && t.who, t.memo), t.kind === 'out' ? spent(t.own) : t.kind === 'in' ? signed(t.amount) : yen(t.amount), () => txForm(t), t.kind === 'in' ? 'plus' : '')))];
   });
 }
 
 // ---- カレンダー ----
 const dayList = async () => (calDay ? api(`/api/search?${new URLSearchParams({ day: calDay, noBill: 1 })}`) : { items: [] });
-const tiny = (n) => (Math.abs(n) < 100000 ? n.toLocaleString('ja-JP') : `${Math.round(n / 1000) / 10}万`).replace('-', '−'); // せまいマスに入る形
+const tiny = (n) => (n > 0 ? '+' : '') + (Math.abs(n) < 100000 ? n.toLocaleString('ja-JP') : `${Math.round(n / 1000) / 10}万`).replace('-', '−'); // せまいマスに入る形
 function drawCal() {
   const [y, m] = month.split('-').map(Number), size = new Date(y, m, 0).getDate(), blank = new Date(y, m - 1, 1).getDay();
   $('cal').replaceChildren(...[...'日月火水木金土'].map((w) => el('span', { className: 'w', textContent: w })), ...Array.from({ length: size }, (_, i) => {
     const date = `${month}-${String(i + 1).padStart(2, '0')}`, v = D.days[date] || { out: 0, in: 0 };
-    const b = el('button', { type: 'button', ariaPressed: String(date === calDay), ariaLabel: small(`${md(date)}(${wday(date)})`, v.out && `支出${yen(v.out)}`, v.in && `収入${yen(v.in)}`), onclick: async () => {
+    const b = el('button', { type: 'button', ariaPressed: String(date === calDay), ariaLabel: small(`${md(date)}(${wday(date)})`, v.out && `支出${spent(v.out)}`, v.in && `収入${signed(v.in)}`), onclick: async () => {
       calDay = date; for (const x of $('cal').querySelectorAll('button')) x.ariaPressed = String(x === b); drawDay(await dayList());
-    } }, el('b', { textContent: i + 1 }), el('small', { textContent: v.out ? tiny(v.out) : '' }), el('small', { className: 'up', textContent: v.in ? `+${tiny(v.in)}` : '' }));
+    } }, el('b', { textContent: i + 1 }), el('small', { textContent: v.out ? tiny(-v.out) : '' }), el('small', { className: 'up', textContent: v.in ? tiny(v.in) : '' }));
     if (date === D.today) b.setAttribute('aria-current', 'date'); if (!i) b.style.gridColumnStart = blank + 1; return b;
   }));
 }
 function drawDay({ items }) {
   const v = D.days[calDay] || { out: 0, in: 0 }; $('dayBox').hidden = !calDay; if (!calDay) return;
-  $('dayBox').replaceChildren(el('p', { className: 'mhead' }, el('b', { textContent: `${md(calDay)}(${wday(calDay)})` }), el('span', { textContent: small(v.out && `支出 ${yen(v.out)}`, v.in && `収入 ${yen(v.in)}`) })), ...(items.length ? recRows(items, false, true) : [none('記録なし')]));
+  $('dayBox').replaceChildren(el('p', { className: 'mhead' }, el('b', { textContent: `${md(calDay)}(${wday(calDay)})` }), el('span', { textContent: small(v.out && `支出 ${spent(v.out)}`, v.in && `収入 ${signed(v.in)}`) })), ...(items.length ? recRows(items, false, true) : [none('記録なし')]));
 }
 
 const txAsk = (t) => `${md(t.date)} ${shop(t)} ${yen(t.amount)} を削除する？元に戻せないよ。`;
