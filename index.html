@@ -4,8 +4,125 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://gmail.googleapis.com https://developer.am.mufg.jp; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer"><meta name="theme-color" content="#f2f5f8" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0f1419" media="(prefers-color-scheme:dark)"><meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="家計簿">
-<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css"></head>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png"></head>
 <body class="locked">
+<template id="t-new">
+<form id="gate" hidden><img src="icon.png" alt="" width="64" height="64"><h1>わたしの家計簿</h1><p class="practice" hidden><b>練習モード</b> うそのデータだけで試す画面だよ。</p><p id="gateText"></p>
+  <label>合言葉 <input id="pass" type="password" required></label><label id="pass2box">もう一度 <input id="pass2" type="password" autocomplete="new-password"></label>
+  <p id="gateErr" class="bad" role="alert"></p><button id="gateGo" class="pri">開く</button>
+  <button type="button" id="restore" class="quiet">バックアップから戻す</button><button type="button" id="erase" class="quiet">合言葉を忘れたから最初からやり直す</button><input id="backupFile" type="file" accept=".json" hidden>
+  <a class="note" href="privacy.html">プライバシーポリシー</a></form>
+
+<header class="top"><div class="in"><h1 id="vTitle"></h1>
+  <nav class="mon" aria-label="月"><button id="prev" aria-label="前の月"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.500 6l-6 6 6 6"/></svg></button><strong id="month"></strong><button id="next" aria-label="次の月"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.500 6l6 6-6 6"/></svg></button></nav>
+  <button id="addTx" class="link">くわしく入力</button></div></header>
+
+<main class="in">
+  <section class="practice" aria-label="練習モード">
+    <p><b>練習モード</b> うそのデータだけで試す画面だよ。本物はまだ入れないでね。</p>
+    <div class="row">
+      <button data-practice="flash">① 速報メール</button><button data-practice="final">② 確定メール</button>
+      <button data-practice="paypay">③ PayPay</button><button data-practice="card">④ 楽天カード</button>
+      <button data-practice="rakutenbank">⑤ 楽天銀行</button><button data-practice="yucho">⑥ ゆうちょ</button><button id="reset" class="quiet">最初に戻す</button>
+    </div>
+  </section>
+  <p id="error" role="alert" hidden></p>
+
+  <!-- ホーム -->
+  <div id="v-home" class="home-grid">
+    <div id="todo" hidden></div>
+    <section id="hero" aria-label="今月のまとめ"><p class="cap" id="outCap"></p><p id="outTotal" class="huge"></p><p id="pace" class="chip" hidden></p>
+      <dl id="balance"></dl></section>
+    <section id="budgetBox"><div class="hd"><h2>食費の予算</h2><span id="heroPct" class="cap"></span></div>
+      <p class="cap" id="heroLabel"></p><p id="remaining" class="large"></p>
+      <div class="meter" id="meter" role="img"><i id="meterFill"></i></div><p id="heroSub" class="cap"><span id="heroUsed"></span><span id="heroDay"></span></p></section>
+    <section id="wealth"><button type="button" class="hd more" id="toAsset"><h2>総資産</h2></button><p id="wealthTotal" class="large"></p><div id="wealthBar"></div></section>
+    <section id="trendBox"><h2>収入と支出</h2><div id="trend"></div></section>
+    <section id="homeCats"><button type="button" class="hd more" id="toCats"><h2>支出の内訳</h2></button><div class="donut" id="hPieBox"><div class="pie" id="hPie"><div class="mid" id="hPieMid" aria-live="polite"></div></div></div><div id="hCats" class="cats"></div></section>
+    <section id="recent"><button type="button" class="hd more" id="toList"><h2>最近の記録</h2></button><div id="recentItems" class="recs"></div></section>
+  </div>
+
+  <!-- 収支 -->
+  <div id="v-flow" class="stack" hidden>
+    <section id="sameBox" class="fold todo" hidden><details><summary><h2>これ同じ？</h2><span id="sameN" class="badge"></span></summary><ul id="same"></ul></details></section>
+    <section id="shopBox" class="fold todo" hidden><details><summary><h2>どの分類のお店？</h2><span id="shopN" class="badge"></span></summary><div id="shops"></div><button type="button" id="copyShops" class="quiet">お店の名前だけコピー</button></details></section>
+    <section><dl id="trio"></dl></section>
+    <div class="pill" id="flowTabs" role="group" aria-label="見るもの"><button type="button" data-flow="list">記録</button><button type="button" data-flow="cal">カレンダー</button><button type="button" data-flow="cat">分類</button><button type="button" data-flow="month">月ごと</button></div>
+    <section id="f-list">
+      <div id="sides" role="group" aria-label="収入と支出"><button type="button" data-side="">全部</button><button type="button" data-side="out">支出</button><button type="button" data-side="in">収入</button></div>
+      <div class="find"><input id="q" type="search" placeholder="お店・メモで探す" aria-label="お店・メモで探す"><button type="button" id="fc" aria-haspopup="dialog"></button></div><p id="count" class="note"></p>
+      <div id="items" class="recs"></div><p id="empty" class="note">記録なし</p></section>
+    <section id="f-cal" hidden><div id="cal"></div><div id="dayBox" class="recs"></div></section>
+    <section id="f-cat" hidden><div id="catBox"><div class="donut" id="pieBox"><div class="pie" id="pie"><div class="mid" id="pieMid" aria-live="polite"></div></div></div><div id="cats" class="cats"></div></div></section>
+    <section id="f-month" hidden><div id="months"></div></section>
+  </div>
+
+  <!-- 入力 -->
+  <div id="v-add" class="stack narrow" hidden>
+    <form id="quick" aria-label="入力する">
+      <div class="pill" id="qKind"><button type="button" data-kind="out">支出</button><button type="button" data-kind="in">収入</button><button type="button" data-kind="move">振替</button></div>
+      <div class="qamount"><label for="amount" id="qLabel">支出</label><div><input id="amount" inputmode="numeric" autocomplete="off" placeholder="0"><span>円</span></div></div>
+      <div class="qgroup">
+        <div class="qrow" id="qCatRow"><span class="ql" id="qCatLabel">分類</span><button type="button" id="qCatBtn" aria-haspopup="dialog" aria-labelledby="qCatLabel qCatText"><span id="qCatIcon"></span><b id="qCatText"></b></button></div>
+        <div id="qOften" role="group" aria-label="よく使う分類"></div>
+        <div class="qrow"><label for="quickSrc" id="qSrcLabel">払い方</label><select id="quickSrc" class="plain"></select></div>
+        <div class="qrow" id="qDstRow" hidden><label for="quickDst">へ</label><select id="quickDst" class="plain"></select></div>
+        <div class="qrow"><label for="date">日付</label><button type="button" id="dPrev" class="step" aria-label="前の日">‹</button><span class="dbox"><b id="dText" aria-hidden="true"></b><input id="date" type="date"></span><button type="button" id="dNext" class="step" aria-label="次の日">›</button></div>
+        <div class="qrow"><label for="qName">メモ</label><input id="qName" class="plain" autocomplete="off" placeholder="お店・内容"></div>
+        <div id="qSplit"></div>
+      </div>
+      <div class="send"><p id="qMsg" role="status"></p><button class="pri" id="qSend">支出を入力する</button></div></form>
+  </div>
+
+  <!-- 資産 -->
+  <div id="v-asset" class="two" hidden>
+    <section class="wide" id="assetHero"><p class="cap">総資産</p><p id="assetTotal" class="huge"></p><div id="assetBar"></div></section>
+    <section class="wide" id="lentBox" hidden><h2>返してもらうお金</h2><div id="lents"></div></section>
+    <section><div class="hd"><h2>口座</h2><button id="addAcc" class="link">追加</button></div><div id="assets"></div></section>
+    <div class="stack"><section><div class="hd"><h2>カードの使用分</h2><b id="cardSum"></b></div><div id="cards"></div></section>
+      <section class="fold"><details id="fundFold"><summary><h2>楽天証券の投信</h2></summary>
+        <p id="planless" class="bad" hidden>投信を押して、毎月の積立額を入れてね。</p><div id="funds"></div>
+        <label class="inline">カード積立で買う日 <select id="buyDay"></select></label><button id="addFund">投信を追加</button></details></section></div>
+  </div>
+
+  <!-- 設定 -->
+  <div id="v-set" class="two" hidden>
+    <div class="stack"><h2 class="group">取り込み</h2>
+      <section><div class="hd"><div><h3>カードのメール</h3><div class="mail" id="mail"><span id="mailText" class="note" role="status"></span></div></div><button id="syncNow">今すぐ確認</button><button id="link" class="pri" hidden>Gmailにつなぐ</button></div>
+        <div class="hd split"><h3>CSV</h3><button id="pick" class="pri">CSVを選ぶ</button></div><input id="file" type="file" accept=".csv" multiple hidden><div id="uploaded" role="status"></div>
+        <details class="help"><summary>読み込みの記録</summary><ul id="log"></ul></details></section>
+      <h2 class="group">お金の予定</h2>
+      <section><form id="settings"><div class="hd"><label for="budget">食費の予算(1か月)</label><span class="unit"><input id="budget" inputmode="numeric" autocomplete="off">円</span></div>
+        <div class="hd split"><label for="eatOut">外食も食費に入れる</label><input id="eatOut" type="checkbox" class="switch"></div><div class="row"><button class="pri">保存</button><span id="saved" role="status"></span></div></form></section>
+      <section class="fold"><details><summary><h3>毎月の支払い</h3><span id="recN" class="note"></span></summary><div id="recs"></div><button id="addRec">支払いを追加</button></details></section></div>
+    <div class="stack"><h2 class="group">分類</h2>
+      <section class="fold"><details><summary><h3>支出の分類</h3></summary><div id="catset"></div><button id="addCat">分類を追加</button></details>
+        <details><summary><h3>収入の分類</h3></summary><div id="inset"></div><button id="addIn">分類を追加</button></details>
+        <details><summary><h3>覚えたお店</h3></summary><div id="rules"></div></details></section>
+      <h2 class="group">アプリ</h2>
+      <section class="fold"><details><summary><h3>バックアップ・鍵</h3></summary><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></details>
+        <button type="button" id="design" class="cell">前のデザインに戻す</button></section>
+      <p class="note ver">アプリの版: 790b</p></div>
+  </div>
+
+  <!-- 1つの口座・月・分類・お店をくわしく見る画面 -->
+  <div id="v-page" class="stack narrow" hidden><button id="back" class="link">‹ 戻る</button>
+    <section><div class="hd"><h2 id="pTitle"></h2><button id="pEdit"></button></div><p id="pAmount" class="huge"></p><p id="pSub" class="note"></p></section>
+    <section><h2 id="pHead"></h2><div id="pItems"></div></section></div>
+</main>
+
+<nav class="dock" aria-label="画面">
+  <b class="brand" aria-hidden="true">わたしの家計簿</b>
+  <button data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 19zM9.500 20.500V14h5v6.500"/></svg><span>ホーム</span></button>
+  <button data-view="flow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16.500V11M12 16.500V5M17 16.500V8.500"/></svg><span>収支</span></button>
+  <button data-view="add" class="plusbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>入力</span></button>
+  <button data-view="asset"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.500" y="6" width="17" height="13" rx="2.500"/><path d="M3.500 10h17M15 14.500h2.500"/></svg><span>資産</span></button>
+  <button data-view="set"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 7.500H12M17 7.500h3.500M3.500 16.500H7M12 16.500h8.500"/><circle cx="14.500" cy="7.500" r="2.500"/><circle cx="9.500" cy="16.500" r="2.500"/></svg><span>設定</span></button>
+</nav>
+<dialog id="catDlg" class="sheet" aria-labelledby="catTitle"><div class="sheethead"><button type="button" id="catBack">‹ 戻る</button><h2 id="catTitle" tabindex="-1"></h2><button type="button" id="catClose">閉じる</button></div><div id="catTiles" class="tiles"></div></dialog>
+<dialog id="dlg" aria-labelledby="dt"><form id="form" novalidate></form></dialog>
+</template>
+<template id="t-old">
 <form id="gate" hidden><h1>わたしの家計簿</h1><p class="practice" hidden><b>練習モード</b> うそのデータだけで試す画面だよ。</p><p id="gateText"></p>
   <label>合言葉 <input id="pass" type="password" required></label><label id="pass2box">もう一度 <input id="pass2" type="password" autocomplete="new-password"></label>
   <p id="gateErr" class="bad" role="alert"></p><button id="gateGo" class="pri">開く</button>
@@ -87,7 +204,8 @@
     <section class="fold"><details><summary><h2>収入の分類</h2></summary><div id="inset"></div><button id="addIn">分類を追加</button></details></section>
     <section class="fold"><details><summary><h2>バックアップ・鍵</h2></summary><div class="row"><button id="backup" class="pri">書き出す</button><button id="lock">鍵をかける</button></div></details></section>
     <section class="fold"><details><summary><h2>覚えたお店</h2></summary><div id="rules"></div></details></section>
-    <p class="note wide">アプリの版: d52d</p>
+    <section><h2>デザイン</h2><button id="design" class="pri">新しいデザインに切りかえる</button></section>
+    <p class="note wide">アプリの版: 790b</p>
   </div>
 </main>
 <nav class="dock" aria-label="画面">
@@ -99,5 +217,6 @@
 </nav>
 <dialog id="catDlg" class="sheet" aria-labelledby="catTitle"><div class="sheethead"><button type="button" id="catBack">‹ 戻る</button><h2 id="catTitle" tabindex="-1"></h2><button type="button" id="catClose">閉じる</button></div><div id="catTiles" class="tiles"></div></dialog>
 <dialog id="dlg" aria-labelledby="dt"><form id="form" novalidate></form></dialog>
-<script src="config.js"></script><script src="app.js"></script>
+</template>
+<script src="config.js"></script><script src="app.js"></script><script src="boot.js"></script>
 </body></html>
