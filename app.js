@@ -1207,19 +1207,20 @@ class Ledger {
     for (const t of l) { const m = t.date.slice(0, 7); months[m] = (months[m] || 0) + mine(t); }
     return { count: l.length, total: l.reduce((n, t) => n + mine(t), 0), months, items: l.slice(0, 300).map((t) => this.view(t)) };
   }
-  // いつもよりどれだけ多く(少なく)使っているか。ふだんの支出だけを見て、前の3か月の「1日あたり」のまん中の値 × 過ぎた日数と比べる。
+  // いつもよりどれだけ多く(少なく)使っているか。ふだんの支出だけを見て、今までの月の平均 ÷ 日数 × 今の月の過ぎた日数と比べる。
   // 家賃や大きな買い物など(NOTDAILY と「毎月の支払い」)は、払う日や月で大きくずれるので入れない。比べる月がなければ null
   pace(month, today) {
     const mine = own(new Map(this.d.tx.map((t) => [t.id, t]))), bills = new Set(this.d.recs.map((r) => C.shopKey(r.name)).filter(Boolean));
     const l = this.d.tx.filter((t) => t.kind === 'out' && t.date <= today), start = l.reduce((m, t) => (t.date < m ? t.date : m), '9999'), [y, m] = month.split('-').map(Number);
     const daily = l.filter((t) => !(t.ev & EV.rec) && !bills.has(C.shopKey(t.merchant)) && !NOTDAILY.some((c) => t.category === c || t.category.startsWith(`${c}/`)));
     const sum = (mo) => daily.reduce((n, t) => (t.date.startsWith(mo) ? n + mine(t) : n), 0), size = (i) => new Date(y, m - i, 0).getDate();
-    const rates = [1, 2, 3].flatMap((i) => {
+    const count = Math.max(0, (y - Number(start.slice(0, 4))) * 12 + m - Number(start.slice(5, 7))); // 比べる月の数(start がなければ 0)
+    const past = Array.from({ length: count }, (_, i) => i + 1).flatMap((i) => {
       const mo = ymd(new Date(y, m - 1 - i, 1)).slice(0, 7), days = start.startsWith(mo) ? size(i) - Number(start.slice(8)) + 1 : size(i); // 使い始めの月は、始めた日から数える
-      return days >= 7 && daily.some((t) => t.date.startsWith(mo)) ? [sum(mo) / days] : [];
-    }).sort((a, b) => a - b);
-    if (!rates.length || month > today.slice(0, 7)) return null;
-    const usual = (rates[(rates.length - 1) >> 1] + rates[rates.length >> 1]) / 2;
+      return days >= 7 && daily.some((t) => t.date.startsWith(mo)) ? [{ sum: sum(mo), days }] : [];
+    });
+    if (!past.length || month > today.slice(0, 7)) return null;
+    const usual = past.reduce((n, x) => n + x.sum, 0) / past.reduce((n, x) => n + x.days, 0);
     return Math.round(sum(month) - usual * (today.startsWith(month) ? Number(today.slice(8)) : size(0)));
   }
   summary(month, now = new Date()) {
